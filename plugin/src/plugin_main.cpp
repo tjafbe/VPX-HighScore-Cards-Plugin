@@ -16,6 +16,7 @@
 #include "hsc/memmap_loader.h"
 #include "hsc/nvram_extractor.h"
 #include "hsc/score_extractor.h"
+#include "hsc/spike_nvram_extractor.h"
 #include "hsc/state_cache.h"
 #include "hsc/theme_yaml_sync.h"
 #include "hsc/vpreg_extractor.h"
@@ -272,7 +273,7 @@ void RefreshActiveRomHint() {
         if (!c.gameId) continue;
         const std::string_view ns = PinballPlugin::Controller::CtrlGetGameNamespace(c.gameId);
         const std::string_view key = PinballPlugin::Controller::CtrlGetGameKey(c.gameId);
-        if (ns == "pinmame" && !key.empty()) {
+        if ((ns == "pinmame" || ns == "vpmu") && !key.empty()) {
             chosen = std::string(key);
             break;
         }
@@ -419,16 +420,35 @@ void RunGameEndJob(const GameEndJob& job, const hsc::RenderSettings& render_cfg)
     };
 
     // PinMAME .nv and VBScript VPReg.ini flush on the main thread ~15-35ms AFTER OnGameEnd:1 returns.
-    // Poll briefly until the score file updates and stabilizes (up to 300ms).
+    // Stern Spike 1/2 (PinMAME / VPMU) serializes a 250-450 KB S1ST/S1NV archive on exit and may take
+    // longer to flush, so allow a wider settle window when a Spike .nv is tracked (still exiting
+    // immediately after 2 consecutive stable polls once a write completes).
     auto prev_stamps = SnapshotScoreFiles(job.table_dir, &job.central_paths, job.rom_hint);
+    bool has_spike_nv = false;
+    auto check_spike_stamps = [&](const std::map<std::wstring, FileStamp>& stamps) {
+        for (const auto& [wpath, _] : stamps) {
+            const std::filesystem::path p(wpath);
+            auto ext = p.extension().wstring();
+            for (auto& ch : ext) ch = static_cast<wchar_t>(towlower(ch));
+            if (ext == L".nv" && hsc::IsSternSpikeNvramFile(p)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    has_spike_nv = check_spike_stamps(prev_stamps) || check_spike_stamps(job.start_stamps);
+
     bool changed_from_start = (prev_stamps != job.start_stamps);
     long long first_change_ms = changed_from_start ? elapsed_ms() : -1;
     int stable_polls = 0;
 
     if (job.enable_for_table) {
-        while (!g_unloading.load() && elapsed_ms() < 300) {
+        while (!g_unloading.load() && elapsed_ms() < (has_spike_nv ? 900 : 300)) {
             std::this_thread::sleep_for(std::chrono::milliseconds(15));
             const auto cur_stamps = SnapshotScoreFiles(job.table_dir, &job.central_paths, job.rom_hint);
+            if (!has_spike_nv && check_spike_stamps(cur_stamps)) {
+                has_spike_nv = true;
+            }
             if (!changed_from_start && cur_stamps != job.start_stamps) {
                 changed_from_start = true;
                 first_change_ms = elapsed_ms();
@@ -436,7 +456,7 @@ void RunGameEndJob(const GameEndJob& job, const hsc::RenderSettings& render_cfg)
             if (cur_stamps == prev_stamps) {
                 ++stable_polls;
                 if (changed_from_start && stable_polls >= 2) break;
-                if (!changed_from_start && elapsed_ms() >= 120) break;
+                if (!changed_from_start && elapsed_ms() >= (has_spike_nv ? 350 : 120)) break;
             } else {
                 stable_polls = 0;
                 prev_stamps = cur_stamps;
@@ -467,6 +487,7 @@ void RunGameEndJob(const GameEndJob& job, const hsc::RenderSettings& render_cfg)
             << "romHint='" << job.rom_hint << "' "
             << "vpregSec='" << preferred_vpreg_section << "' "
             << "centralNvDirs=" << job.central_paths.nvram_dirs.size() << " "
+            << "spikeNv=" << (has_spike_nv ? "1" : "0") << " "
             << "enable=" << (job.enable_for_table ? "1" : "0")
             << " force=" << (job.force_regen ? "1" : "0")
             << " changed=" << (changed_from_start ? "yes" : "no")

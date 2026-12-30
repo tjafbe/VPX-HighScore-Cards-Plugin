@@ -8,6 +8,7 @@
 #include "hsc/nvram_extractor.h"
 #include "hsc/path_utf8.h"
 #include "hsc/score_extractor.h"
+#include "hsc/spike_nvram_extractor.h"
 #include "hsc/state_cache.h"
 #include "hsc/theme_yaml_sync.h"
 #include "hsc/vpreg_extractor.h"
@@ -1337,6 +1338,304 @@ void TestCentralPathsAndRegistryFallback() {
     CHECK(cp_reg_rom.nvram_dirs.size() == 1 && cp_reg_rom.nvram_dirs[0] == (reg_romparent / "nvram"),
           "ResolveCentralScorePaths falls back to rompath parent nvram");
 
+    // 6. [Plugin.VPMU] PinMAMEPath (global + per-table override + deduplication)
+    const auto vpmu_global = tmp / "CentralVPMU";
+    const auto vpmu_table = tmp / "TableVPMU";
+    std::filesystem::create_directories(vpmu_global / "nvram", ec);
+    std::filesystem::create_directories(vpmu_table / "nvram", ec);
+    hsc::RegistryStringReaderFn mock_reg_empty = [&](hsc::RegistryHive, const wchar_t*, const wchar_t*, int) -> std::wstring {
+        return {};
+    };
+
+    // 6a. Distinct [Plugin.PinMAME] and [Plugin.VPMU] PinMAMEPath both resolve
+    WriteText(pref_dir / "VPinballX.ini",
+        "[Plugin.PinMAME]\r\nPinMAMEPath = " + hsc::PathToUtf8(pm_global) + "\r\n"
+        "[Plugin.VPMU]\r\nPinMAMEPath = " + hsc::PathToUtf8(vpmu_global) + "\r\n");
+    const auto cp_both = hsc::ResolveCentralScorePaths(pref_dir, app_dir, {}, &mock_reg_empty);
+    CHECK(cp_both.nvram_dirs.size() == 2 &&
+          cp_both.nvram_dirs[0] == (pm_global / "nvram") &&
+          cp_both.nvram_dirs[1] == (vpmu_global / "nvram"),
+          "ResolveCentralScorePaths resolves both [Plugin.PinMAME] and [Plugin.VPMU] PinMAMEPath");
+
+    // 6b. Duplicate PinMAMEPath across PinMAME and VPMU is deduplicated cleanly
+    WriteText(pref_dir / "VPinballX.ini",
+        "[Plugin.PinMAME]\r\nPinMAMEPath = " + hsc::PathToUtf8(pm_global) + "\r\n"
+        "[Plugin.VPMU]\r\nPinMAMEPath = " + hsc::PathToUtf8(pm_global) + "\r\n");
+    const auto cp_dedup = hsc::ResolveCentralScorePaths(pref_dir, app_dir, {}, &mock_reg_empty);
+    CHECK(cp_dedup.nvram_dirs.size() == 1 && cp_dedup.nvram_dirs[0] == (pm_global / "nvram"),
+          "ResolveCentralScorePaths deduplicates identical PinMAME and VPMU PinMAMEPath");
+
+    // 6c. Per-table [Plugin.VPMU] PinMAMEPath override works independently of [Plugin.PinMAME]
+    WriteText(pref_dir / "VPinballX.ini", "[Plugin.PinMAME]\r\nPinMAMEPath = \r\n[Plugin.VPMU]\r\nPinMAMEPath = " + hsc::PathToUtf8(vpmu_global) + "\r\n");
+    WriteText(table_dir / "MyTable.ini", "[Plugin.VPMU]\r\nPinMAMEPath = " + hsc::PathToUtf8(vpmu_table) + "\r\n");
+    const auto cp_vpmu_table = hsc::ResolveCentralScorePaths(pref_dir, app_dir, table_dir, &mock_reg_empty);
+    CHECK(cp_vpmu_table.nvram_dirs.size() == 1 && cp_vpmu_table.nvram_dirs[0] == (vpmu_table / "nvram"),
+          "ResolveCentralScorePaths honors per-table [Plugin.VPMU] PinMAMEPath override");
+
+    std::filesystem::remove_all(tmp, ec);
+}
+
+void TestSternSpikeExtraction() {
+    const auto tmp = std::filesystem::temp_directory_path() / "hsc_unit_test_spike";
+    std::error_code ec;
+    std::filesystem::remove_all(tmp, ec);
+    std::filesystem::create_directories(tmp, ec);
+
+    auto append_u16 = [](std::vector<uint8_t>& v, uint16_t x) {
+        v.push_back(static_cast<uint8_t>(x & 0xFF));
+        v.push_back(static_cast<uint8_t>((x >> 8) & 0xFF));
+    };
+    auto append_u32 = [](std::vector<uint8_t>& v, uint32_t x) {
+        for (int i = 0; i < 4; ++i) v.push_back(static_cast<uint8_t>((x >> (i * 8)) & 0xFF));
+    };
+    auto append_u64 = [](std::vector<uint8_t>& v, uint64_t x) {
+        for (int i = 0; i < 8; ++i) v.push_back(static_cast<uint8_t>((x >> (i * 8)) & 0xFF));
+    };
+
+    struct SyntheticSpikeSlot {
+        std::string initials;
+        uint64_t score = 0;
+        bool corrupt_checksum = false;
+    };
+
+    auto make_lkram = [&](uint32_t stride, const std::vector<SyntheticSpikeSlot>& slots,
+                          bool include_nmem = true) -> std::vector<uint8_t> {
+        std::vector<uint8_t> nsec_children;
+        // Dummy NDAT chunk before NMEM to exercise chunk walking
+        nsec_children.insert(nsec_children.end(), {'N', 'D', 'A', 'T'});
+        append_u32(nsec_children, 16);
+        append_u32(nsec_children, 0x6E773D82u);
+        nsec_children.resize(nsec_children.size() + 12, 0);
+
+        if (include_nmem) {
+            const uint32_t count = static_cast<uint32_t>(slots.size() + 1); // +1 for sentinel slot [0]
+            const uint32_t nmem_len = 12u + stride * count;
+            nsec_children.insert(nsec_children.end(), {'N', 'M', 'E', 'M'});
+            append_u32(nsec_children, nmem_len);
+            append_u32(nsec_children, 0xEE0420DDu);
+            append_u32(nsec_children, stride);
+            append_u32(nsec_children, count);
+
+            // Slot [0]: zero sentinel
+            nsec_children.resize(nsec_children.size() + stride, 0);
+
+            const bool is_s2 = (stride == 96u);
+            const size_t init_off = is_s2 ? 32u : 0u;
+            const size_t init_len = is_s2 ? 40u : 24u;
+            const size_t score_off = is_s2 ? 72u : 24u;
+            const size_t chk_off = is_s2 ? 88u : 32u;
+
+            for (const auto& s : slots) {
+                std::vector<uint8_t> rec(stride, 0);
+                for (size_t i = 0; i < s.initials.size() && i + 1 < init_len; ++i) {
+                    rec[init_off + i] = static_cast<uint8_t>(s.initials[i]);
+                }
+                if (stride == 40u || stride == 96u) {
+                    for (int i = 0; i < 8; ++i) {
+                        rec[score_off + i] = static_cast<uint8_t>((s.score >> (i * 8)) & 0xFF);
+                    }
+                    uint32_t sum = 0;
+                    for (size_t i = 0; i < chk_off; ++i) sum += rec[i];
+                    uint16_t chk = static_cast<uint16_t>((~sum) & 0xFFFFu);
+                    if (s.corrupt_checksum) chk ^= 0x00FFu;
+                    rec[chk_off] = static_cast<uint8_t>(chk & 0xFF);
+                    rec[chk_off + 1] = static_cast<uint8_t>((chk >> 8) & 0xFF);
+                }
+                nsec_children.insert(nsec_children.end(), rec.begin(), rec.end());
+            }
+        }
+
+        // NSEC header (20 bytes total: tag+len+id1+id2+count)
+        std::vector<uint8_t> nsec;
+        nsec.insert(nsec.end(), {'N', 'S', 'E', 'C'});
+        append_u32(nsec, static_cast<uint32_t>(12 + nsec_children.size()));
+        append_u32(nsec, 0x990324DEu);
+        append_u32(nsec, 0x12345678u);
+        append_u32(nsec, include_nmem ? 2u : 1u);
+        nsec.insert(nsec.end(), nsec_children.begin(), nsec_children.end());
+
+        // NFI2 header (44 bytes total)
+        std::vector<uint8_t> nfi2;
+        nfi2.insert(nfi2.end(), {'N', 'F', 'I', '2'});
+        append_u32(nfi2, static_cast<uint32_t>(36 + nsec.size()));
+        nfi2.resize(44, 0);
+        nfi2[8] = 'T'; nfi2[9] = 'S';
+        nfi2.insert(nfi2.end(), nsec.begin(), nsec.end());
+        return nfi2;
+    };
+
+    auto make_s1nv = [&](const std::vector<std::pair<std::string, std::vector<uint8_t>>>& files) -> std::vector<uint8_t> {
+        std::vector<uint8_t> s1nv = {'S', '1', 'N', 'V', 1};
+        // Include a directory entry to mirror real S1NV archives
+        const std::string dir_path = "/data/nv/testgame/LKRAM";
+        s1nv.push_back(2);
+        append_u16(s1nv, static_cast<uint16_t>(dir_path.size()));
+        s1nv.insert(s1nv.end(), dir_path.begin(), dir_path.end());
+        append_u32(s1nv, 0);
+
+        for (const auto& [path, payload] : files) {
+            s1nv.push_back(1);
+            append_u16(s1nv, static_cast<uint16_t>(path.size()));
+            s1nv.insert(s1nv.end(), path.begin(), path.end());
+            append_u32(s1nv, static_cast<uint32_t>(payload.size()));
+            s1nv.insert(s1nv.end(), payload.begin(), payload.end());
+        }
+        return s1nv;
+    };
+
+    auto wrap_s1st = [&](const std::vector<uint8_t>& s1nv) -> std::vector<uint8_t> {
+        std::vector<uint8_t> s1st = {'S', '1', 'S', 'T', 1};
+        append_u32(s1st, static_cast<uint32_t>(s1nv.size()));
+        s1st.insert(s1st.end(), s1nv.begin(), s1nv.end());
+        // Simulated trailing state block
+        s1st.resize(s1st.size() + 64, 0xFF);
+        return s1st;
+    };
+
+    hsc::MemmapLoader empty_loader;
+
+    // 1. Spike 1 (stride=40) inside S1ST with rotating snapshots & mode champions [6..7]
+    {
+        const auto lk_old = make_lkram(40u, { {"OLD", 100000000ULL} });
+        const auto lk_new = make_lkram(40u, {
+            {"NIC", 314954090ULL},
+            {"XAQ", 200000000ULL},
+            {"ACE", 179552960ULL},
+            {"ZYT", 150000000ULL},
+            {"EAE", 100000000ULL},
+            {"ROB", 7ULL},        // Mode champion (must NOT appear on primary leaderboard)
+            {"MXV", 25000000ULL}  // Mode champion
+        });
+        const auto nv_bytes = wrap_s1st(make_s1nv({
+            {"/data/nv/gb_le/LKRAM/00000045", lk_old},
+            {"/data/nv/gb_le/LKRAM/00000046", lk_new},
+            {"/data/nv/gb_le/LKRAM/00000046.crc32", {1, 2, 3, 4}}
+        }));
+        const auto nv_path = tmp / "gbust_test.nv";
+        WriteBytes(nv_path, nv_bytes);
+        CHECK(hsc::IsSternSpikeNvramFile(nv_path), "IsSternSpikeNvramFile detects S1ST file");
+
+        hsc::HighScoreData data;
+        std::string detail;
+        const auto st = hsc::ExtractPinMameNv(nv_path, empty_loader, "Ghostbusters LE", data, detail);
+        CHECK(st == hsc::ExtractionStatus::Ok && detail == "spike1:lkram" &&
+              data.rom_name == "gbust_test" &&
+              data.high_scores.size() == 5 && data.mode_champions.empty() &&
+              data.high_scores[0].is_grand_champion && data.high_scores[0].initials == "NIC" &&
+              data.high_scores[0].score_numeric == 314954090ULL &&
+              data.high_scores[4].initials == "EAE" && data.high_scores[4].score_numeric == 100000000ULL,
+              "Spike 1 S1ST extracts newest LKRAM GC + #1-#4 and omits unlabeled mode champions");
+    }
+
+    // 2. Spike 2 (stride=96) inside S1ST and bare S1NV, plus end-to-end APNG render
+    {
+        const auto lk_s2 = make_lkram(96u, {
+            {"G G", 300000000ULL},
+            {"ZYT", 250000000ULL},
+            {"NIC", 229709590ULL},
+            {"T",   200000000ULL},
+            {"TSX", 150000000ULL},
+            {"JEC",  70000000ULL}
+        });
+        const auto s1nv_bytes = make_s1nv({{"/data/nv/dpool/LKRAM/00000010", lk_s2}});
+        const auto s1st_bytes = wrap_s1st(s1nv_bytes);
+
+        const auto p_s1st = tmp / "dpool_test.nv";
+        const auto p_s1nv = tmp / "dpool_bare.nv";
+        WriteBytes(p_s1st, s1st_bytes);
+        WriteBytes(p_s1nv, s1nv_bytes);
+
+        hsc::HighScoreData d1, d2;
+        std::string det1, det2;
+        CHECK(hsc::ExtractPinMameNv(p_s1st, empty_loader, "Deadpool", d1, det1) == hsc::ExtractionStatus::Ok &&
+              det1 == "spike2:lkram" && d1.rom_name == "dpool_test" && d1.high_scores.size() == 5 &&
+              d1.high_scores[0].initials == "G G" && d1.high_scores[3].initials == "T" &&
+              d1.high_scores[2].score_formatted == "229,709,590",
+              "Spike 2 S1ST extracts GC + #1-#4 with spaced and 1-char initials");
+        CHECK(hsc::ExtractPinMameNv(p_s1nv, empty_loader, "Deadpool", d2, det2) == hsc::ExtractionStatus::Ok &&
+              det2 == "spike2:lkram" && d2.high_scores.size() == 5,
+              "Spike 2 bare S1NV archive extracts identically");
+
+        // Verify clean APNG render for both FloatingHUD and TranslucentDMD
+        const auto assets_dir = hsc::FindDefaultAssetsDir();
+        for (hsc::CardStyle style : { hsc::CardStyle::FloatingHUD, hsc::CardStyle::TranslucentDMD }) {
+            hsc::RenderSettings rcfg;
+            rcfg.style = style;
+            rcfg.highlight_initials = "NIC";
+            std::vector<uint8_t> apng;
+            std::string rerr;
+            CHECK(hsc::RenderHighScoreCardApng(d1, rcfg, assets_dir, apng, rerr) && apng.size() > 1000,
+                  "Extracted Spike 2 HighScoreData renders cleanly to APNG");
+        }
+    }
+
+    // 3. Corrupted newest LKRAM snapshot falls back cleanly to previous valid snapshot
+    {
+        const auto lk_good = make_lkram(96u, {
+            {"AAA", 500000000ULL},
+            {"BBB", 400000000ULL}
+        });
+        const auto lk_bad = make_lkram(96u, {
+            {"BAD", 999999999ULL, true} // corrupt GC checksum
+        });
+        const auto nv_path = tmp / "fallback_test.nv";
+        WriteBytes(nv_path, wrap_s1st(make_s1nv({
+            {"/data/nv/game/LKRAM/00000009", lk_good},
+            {"/data/nv/game/LKRAM/00000010", lk_bad}
+        })));
+        hsc::HighScoreData d;
+        std::string det;
+        CHECK(hsc::ExtractPinMameNv(nv_path, empty_loader, "FallbackTest", d, det) == hsc::ExtractionStatus::Ok &&
+              d.high_scores.size() == 2 && d.high_scores[0].initials == "AAA",
+              "Corrupted newest LKRAM falls back to previous valid LKRAM snapshot");
+    }
+
+    // 4. Non-default leaderboard size (<4 High Scores) stops cleanly at non-descending / zero boundary
+    {
+        const auto lk_short = make_lkram(96u, {
+            {"GC1", 50000000ULL},
+            {"HS1", 40000000ULL},
+            {"MOD", 90000000ULL}, // out-of-order (larger than previous) -> stops before this slot
+            {"HS3", 20000000ULL}
+        });
+        const auto nv_path = tmp / "short_board.nv";
+        WriteBytes(nv_path, wrap_s1st(make_s1nv({{"/data/nv/game/LKRAM/00000001", lk_short}})));
+        hsc::HighScoreData d;
+        std::string det;
+        CHECK(hsc::ExtractPinMameNv(nv_path, empty_loader, "ShortBoard", d, det) == hsc::ExtractionStatus::Ok &&
+              d.high_scores.size() == 2 && d.high_scores[0].initials == "GC1" && d.high_scores[1].initials == "HS1",
+              "Spike leaderboard stops cleanly on non-descending slot without leaking mode champs");
+    }
+
+    // 5. Graceful SkippedSpike on unsupported stride, missing NMEM 0xEE0420DD, or all-corrupt checksums
+    {
+        const auto p_stride = tmp / "bad_stride.nv";
+        WriteBytes(p_stride, wrap_s1st(make_s1nv({
+            {"/data/nv/game/LKRAM/00000001", make_lkram(128u, {{"AAA", 100ULL}})}
+        })));
+        const auto p_nonmem = tmp / "no_nmem.nv";
+        WriteBytes(p_nonmem, wrap_s1st(make_s1nv({
+            {"/data/nv/game/LKRAM/00000001", make_lkram(96u, {}, false)}
+        })));
+        const auto p_badchk = tmp / "bad_chk.nv";
+        WriteBytes(p_badchk, wrap_s1st(make_s1nv({
+            {"/data/nv/game/LKRAM/00000001", make_lkram(96u, {{"AAA", 100ULL, true}})}
+        })));
+        const auto p_nonspike = tmp / "cgc_vpmu.nv";
+        WriteBytes(p_nonspike, {'C', 'G', 'C', '0', 1, 2, 3, 4, 5, 6, 7, 8});
+
+        hsc::HighScoreData d;
+        std::string det;
+        CHECK(hsc::ExtractPinMameNv(p_stride, empty_loader, "BadStride", d, det) == hsc::ExtractionStatus::SkippedSpike,
+              "Unknown Spike record stride gracefully returns SkippedSpike");
+        CHECK(hsc::ExtractPinMameNv(p_nonmem, empty_loader, "NoNmem", d, det) == hsc::ExtractionStatus::SkippedSpike,
+              "Missing NMEM 0xEE0420DD chunk gracefully returns SkippedSpike");
+        CHECK(hsc::ExtractPinMameNv(p_badchk, empty_loader, "BadChk", d, det) == hsc::ExtractionStatus::SkippedSpike,
+              "Corrupt checksum on all snapshots gracefully returns SkippedSpike");
+        CHECK(hsc::ExtractPinMameNv(p_nonspike, empty_loader, "NonSpikeVPMU", d, det) == hsc::ExtractionStatus::SkippedUnmapped,
+              "Non-Spike VPMU .nv bypasses Spike parser and gracefully returns SkippedUnmapped");
+    }
+
     std::filesystem::remove_all(tmp, ec);
 }
 
@@ -1495,6 +1794,7 @@ int main() {
     TestRecursiveTableFoldersAndFlatGuard();
     TestCentralPathsAndRegistryFallback();
     TestCentralNvramAndSharedVPRegAndBatchOption1A();
+    TestSternSpikeExtraction();
 
     if (g_failures > 0) {
         std::cerr << "\nTOTAL FAILURES: " << g_failures << "\n";

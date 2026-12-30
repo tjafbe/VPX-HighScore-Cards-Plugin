@@ -1,5 +1,6 @@
 #include "hsc/nvram_extractor.h"
 #include "hsc/path_utf8.h"
+#include "hsc/spike_nvram_extractor.h"
 
 #include <nlohmann/json.hpp>
 
@@ -496,8 +497,7 @@ ExtractionStatus ExtractPinMameNv(
     }
 
     if (IsSternSpikeNvram(nv)) {
-        detail_out = "Stern Spike container (" + out_data.rom_name + ")";
-        return ExtractionStatus::SkippedSpike;
+        return ExtractSternSpikeNvBytes(nv, out_data.rom_name, table_name, out_data, detail_out);
     }
 
     ResolvedRomMap resolved;
@@ -657,7 +657,7 @@ ExtractionResult ExtractPinMameFromTableDir(
         c.path = entry.path();
         c.rom = ToLowerAscii(PathToUtf8(entry.path().stem()));
         c.mtime = entry.last_write_time(ec);
-        c.has_map = loader.HasMapForRom(c.rom);
+        c.has_map = loader.HasMapForRom(c.rom) || IsSternSpikeNvramFile(c.path);
         candidates.push_back(std::move(c));
     }
 

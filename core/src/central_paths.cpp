@@ -153,15 +153,19 @@ std::filesystem::path FindTableOverrideIni(const std::filesystem::path& table_di
 
 } // namespace
 
-std::filesystem::path ReadPinMamePathFromIni(const std::filesystem::path& ini_path) {
+std::filesystem::path ReadPluginPinMamePathFromIni(
+    const std::filesystem::path& ini_path,
+    std::string_view plugin_section)
+{
     std::error_code ec;
-    if (ini_path.empty() || !std::filesystem::is_regular_file(ini_path, ec)) {
+    if (ini_path.empty() || plugin_section.empty() || !std::filesystem::is_regular_file(ini_path, ec)) {
         return {};
     }
     std::ifstream ifs(ini_path);
     if (!ifs) return {};
 
-    bool in_pinmame = false;
+    const std::string target_section = ToLowerAscii(TrimAscii(plugin_section));
+    bool in_section = false;
     std::string line;
     bool first_line = true;
     while (std::getline(ifs, line)) {
@@ -178,10 +182,10 @@ std::filesystem::path ReadPinMamePathFromIni(const std::filesystem::path& ini_pa
         const std::string t = TrimAscii(line);
         if (t.empty() || t[0] == ';' || t[0] == '#') continue;
         if (t.front() == '[' && t.back() == ']') {
-            in_pinmame = (ToLowerAscii(TrimAscii(t.substr(1, t.size() - 2))) == "plugin.pinmame");
+            in_section = (ToLowerAscii(TrimAscii(t.substr(1, t.size() - 2))) == target_section);
             continue;
         }
-        if (!in_pinmame) continue;
+        if (!in_section) continue;
 
         const size_t eq = t.find('=');
         if (eq == std::string::npos) continue;
@@ -195,6 +199,10 @@ std::filesystem::path ReadPinMamePathFromIni(const std::filesystem::path& ini_pa
         }
     }
     return {};
+}
+
+std::filesystem::path ReadPinMamePathFromIni(const std::filesystem::path& ini_path) {
+    return ReadPluginPinMamePathFromIni(ini_path, "Plugin.PinMAME");
 }
 
 CentralScorePaths ResolveCentralScorePaths(
@@ -217,28 +225,52 @@ CentralScorePaths ResolveCentralScorePaths(
         }
     };
 
-    // 1. Check [Plugin.PinMAME] PinMAMEPath (table override .ini first, then global VPinballX.ini)
-    std::filesystem::path pinmame_path;
-    if (!table_dir.empty()) {
-        const auto table_ini = FindTableOverrideIni(table_dir);
-        if (!table_ini.empty()) {
-            pinmame_path = ReadPinMamePathFromIni(table_ini);
+    auto append_source_desc = [&](const std::string& label) {
+        if (label.empty()) return;
+        if (!result.nvram_source_desc.empty()) result.nvram_source_desc += " + ";
+        result.nvram_source_desc += label;
+    };
+
+    auto resolve_plugin_pinmame_path = [&](std::string_view section_name) -> std::filesystem::path {
+        std::filesystem::path p;
+        if (!table_dir.empty()) {
+            const auto table_ini = FindTableOverrideIni(table_dir);
+            if (!table_ini.empty()) {
+                p = ReadPluginPinMamePathFromIni(table_ini, section_name);
+            }
         }
-    }
-    if (pinmame_path.empty() && !vpx_pref_dir.empty()) {
-        pinmame_path = ReadPinMamePathFromIni(vpx_pref_dir / "VPinballX.ini");
-    }
-    if (pinmame_path.empty() && !vpx_app_dir.empty()) {
-        pinmame_path = ReadPinMamePathFromIni(vpx_app_dir / "VPinballX.ini");
-    }
+        if (p.empty() && !vpx_pref_dir.empty()) {
+            p = ReadPluginPinMamePathFromIni(vpx_pref_dir / "VPinballX.ini", section_name);
+        }
+        if (p.empty() && !vpx_app_dir.empty()) {
+            p = ReadPluginPinMamePathFromIni(vpx_app_dir / "VPinballX.ini", section_name);
+        }
+        return p;
+    };
+
+    // 1. Check [Plugin.PinMAME] PinMAMEPath and [Plugin.VPMU] PinMAMEPath
+    //    (table override .ini first, then global VPinballX.ini)
+    const std::filesystem::path pinmame_path = resolve_plugin_pinmame_path("Plugin.PinMAME");
+    const std::filesystem::path vpmu_path = resolve_plugin_pinmame_path("Plugin.VPMU");
 
     if (!pinmame_path.empty()) {
+        const size_t before = result.nvram_dirs.size();
         add_nvram_dir(pinmame_path / "nvram");
-        if (!result.nvram_dirs.empty()) {
-            result.nvram_source_desc = "PinMAMEPath";
+        if (result.nvram_dirs.size() > before) {
+            append_source_desc("PinMAMEPath");
         }
-    } else {
-        // 2. Fallback to Visual PinMAME Windows Registry folders (matches VPX PinMAMEPlugin.cpp)
+    }
+    if (!vpmu_path.empty()) {
+        const size_t before = result.nvram_dirs.size();
+        add_nvram_dir(vpmu_path / "nvram");
+        if (result.nvram_dirs.size() > before) {
+            append_source_desc("VPMU PinMAMEPath");
+        }
+    }
+
+    if (pinmame_path.empty()) {
+        // 2. Fallback to Visual PinMAME Windows Registry folders (matches VPX PinMAMEPlugin.cpp & VPMU)
+        const size_t before_reg = result.nvram_dirs.size();
         auto read_reg = [&](RegistryHive hive, const wchar_t* subkey, const wchar_t* name, int view) -> std::wstring {
             if (registry_override && *registry_override) {
                 return (*registry_override)(hive, subkey, name, view);
@@ -260,7 +292,7 @@ CentralScorePaths ResolveCentralScorePaths(
             add_nvram_dir(dir);
         }
 
-        if (result.nvram_dirs.empty()) {
+        if (result.nvram_dirs.size() == before_reg) {
             // Check registered VPinMAME COM DLL install path (any bitness)
             std::filesystem::path install_root;
             for (int view : { 0, 64, 32 }) {
@@ -296,8 +328,8 @@ CentralScorePaths ResolveCentralScorePaths(
             }
         }
 
-        if (!result.nvram_dirs.empty()) {
-            result.nvram_source_desc = "Windows Registry (Visual PinMAME)";
+        if (result.nvram_dirs.size() > before_reg) {
+            append_source_desc("Windows Registry (Visual PinMAME)");
         }
     }
 

@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace hsc {
@@ -29,13 +30,20 @@ using RegistryStringReaderFn = std::function<std::wstring(
     const wchar_t* value_name,
     int wow64_view)>;
 
+// Reads `PinMAMEPath` from a specific plugin section (e.g. "Plugin.PinMAME" or "Plugin.VPMU")
+// inside a VPX INI file (VPinballX.ini or table override .ini).
+std::filesystem::path ReadPluginPinMamePathFromIni(
+    const std::filesystem::path& ini_path,
+    std::string_view plugin_section);
+
 // Reads [Plugin.PinMAME] PinMAMEPath from a VPX INI file (VPinballX.ini or table override .ini).
 std::filesystem::path ReadPinMamePathFromIni(const std::filesystem::path& ini_path);
 
-// Resolves central PinMAME NVRAM directories and central VPReg.ini matching VPX 10.9's
-// PinMAMEPlugin.cpp and FileLocator.cpp precedence:
-//   1. [Plugin.PinMAME] PinMAMEPath from table override .ini (if table_dir provided) or VPinballX.ini -> <PinMAMEPath>\nvram
-//   2. If PinMAMEPath is empty (Windows): Visual PinMAME Registry fallback
+// Resolves central PinMAME / VPMU NVRAM directories and central VPReg.ini matching VPX 10.9's
+// PinMAMEPlugin.cpp, VPMU, and FileLocator.cpp precedence:
+//   1. [Plugin.PinMAME] PinMAMEPath and [Plugin.VPMU] PinMAMEPath from table override .ini
+//      (if table_dir provided) or VPinballX.ini -> <PinMAMEPath>\nvram (deduplicated)
+//   2. If [Plugin.PinMAME] PinMAMEPath is empty (Windows): Visual PinMAME Registry fallback
 //      (HKCU\Software\Freeware\Visual PinMame\globals\nvram_directory, else VPinMAME install/rompath parent + \nvram)
 //   3. Central / AppOnly VPReg.ini fallback: <vpx_app_dir>\user\VPReg.ini
 // Pass `registry_override` in unit tests to bypass live Windows Registry reads.

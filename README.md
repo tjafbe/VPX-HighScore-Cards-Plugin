@@ -4,7 +4,7 @@ A plugin for **Visual Pinball X 10.9** (Windows 64-bit) that reads your table hi
 
 It updates a table's card automatically whenever you finish a game, works on Portrait cabinets, Desktop monitors, and VR, and only reads your score files — it never edits your ROMs, NVRAM, or existing table media.
 
-> **Beta notice (`v0.9.0-beta.2`):** This is an early public beta for VPX 10.9 (`VPinballX_BGFX64.exe`). Bug reports, feedback, and custom ROM maps are very welcome!
+> **Beta notice (`v0.9.0-beta.3`):** This is an early public beta for VPX 10.9 (`VPinballX_BGFX64.exe`). Bug reports, feedback, and custom ROM maps are very welcome!
 
 ---
 
@@ -20,13 +20,13 @@ Recorded directly in the VPX 10.9 Frontend cycling through *Skateball*, *Sorcere
 
 ## What It Does
 
-- **Automatic high score cards:** Reads high scores and mode champions from PinMAME tables (`.nv` files — both table-local and centrally stored) and original/scripted tables (`VPReg.ini`), and saves a `(HighScores)` animation inside each table's `medias` folder.
+- **Automatic high score cards:** Reads high scores and mode champions from PinMAME tables (`.nv` files — both table-local and centrally stored, including **Stern Spike 1 & Spike 2** tables via VPX PinMAME or VPMU) and original/scripted tables (`VPReg.ini`), and saves a `(HighScores)` animation inside each table's `medias` folder.
 - **Two visual styles:** Switch anytime between **Floating HUD** (modern translucent look) and **Translucent DMD** (classic glowing orange dot-matrix display).
 - **Flexible per-table or global settings:** Adjust background transparency, highlight your own 3-letter initials (e.g. `ACE`), or hide/style individual tables differently from the rest of your collection.
 - **Separate Cabinet & Desktop/VR layouts:** Position and size settings for Portrait cabinets and Landscape (Desktop/VR) screens are stored independently, so adjusting one will not mess up the other.
 - **Nothing extra to install:** Everything is self-contained — no Python, .NET, or extra runtimes needed.
 
-*Note: Stern Spike 1/2 tables (VPMU `.nv` files) and legacy flat `Tables\` folders (multiple `.vpx` files directly in one shared folder) are not supported yet.*
+*Note: Stern Spike 1/2 tables render their main High Scores leaderboard (`GC` + `#1–#4`) without per-ROM Mode Champions; non-Spike VPMU systems (CGC, Pedretti, Spooky, American Pinball) and legacy flat `Tables\` folders (multiple `.vpx` files directly in one shared folder) are skipped cleanly.*
 
 ---
 
@@ -37,7 +37,7 @@ Recorded directly in the VPX 10.9 Frontend cycling through *Skateball*, *Sorcere
 - **Visual Pinball X 10.9** (`VPinballX_BGFX64.exe`, Windows 64-bit, tested on build **`10.9.0-7482+`** with `PagedUIPluginAPI` support) using the built-in Frontend
 - **One folder per table** (may be organized in nested category/manufacturer subfolders under `Frontend.TableFolders`, e.g. `Tables\Williams\Attack from Mars\`).
   - **Self-contained score files** (`pinmame\nvram\` and/or `user\VPReg.ini` inside each table folder) work with both automatic updates and full batch generation.
-  - **Centrally stored PinMAME NVRAM & shared `VPReg.ini`** (configured via `[Plugin.PinMAME]` `PinMAMEPath`, legacy Visual PinMAME Windows Registry `nvram_directory`, or `<VPX>\user\VPReg.ini`) are supported automatically when you play a table! Because a shared folder holds many tables' files together, **unplayed tables cannot be batch-discovered** — play each table once to generate its card, and future **Batch Regenerate All** runs will automatically rebuild previously played tables when you change global style/opacity/initials.
+  - **Centrally stored PinMAME / VPMU NVRAM & shared `VPReg.ini`** (configured via `[Plugin.PinMAME]` / `[Plugin.VPMU]` `PinMAMEPath`, legacy Visual PinMAME Windows Registry `nvram_directory`, or `<VPX>\user\VPReg.ini`) are supported automatically when you play a table! Because a shared folder holds many tables' files together, **unplayed tables cannot be batch-discovered** — play each table once to generate its card, and future **Batch Regenerate All** runs will automatically rebuild previously played tables when you change global style/opacity/initials.
   - *Legacy flat `Tables\` folders (multiple `.vpx` files in a single directory sharing one `medias\` folder) are automatically skipped to prevent media bleed-through across sibling tables in the VPX 10.9 Frontend.*
 
 ### Step 1 — Download and Extract
@@ -197,7 +197,7 @@ Requires Visual Studio 2022 Build Tools (MSVC x64) and CMake 3.24+:
 # Configure, build Release x64, and run unit tests
 .\scripts\build.ps1 -Config Release
 
-# Build, verify KERNEL32.dll-only imports, and create dist\HighScoreCards-v0.9.0-beta.2-win64.zip
+# Build, verify KERNEL32.dll-only imports, and create dist\HighScoreCards-v0.9.0-beta.3-win64.zip
 .\scripts\package_release.ps1
 ```
 

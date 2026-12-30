@@ -184,10 +184,17 @@ All extractors operate **strictly read-only** and produce a normalized internal 
    - **Sort entries descending by numeric score** (essential because some original table scripts write slots out of order, e.g. *Darkest Dungeon* where `HighScore4 < HighScore5`).
    - Ignore blank/zero-score placeholder rows if valid nonzero scores exist.
 
-5. **Centrally Stored PinMAME NVRAM & Shared `VPReg.ini` (Self-Contained Table Folders):**
-   - **Resolution order (matching upstream VPX 10.9 `PinMAMEPlugin.cpp` & `FileLocator.cpp`):**
+5. **Stern Spike 1 & Spike 2 NVRAM (`S1ST` / `S1NV` containers via VPX PinMAME or VPMU):**
+   - Directly parses the read-only `S1ST` (wrapping `S1NV`) or bare `S1NV` virtual filesystem without requiring VPMU at runtime.
+   - Selects the newest valid `/data/nv/<game>/LKRAM/<seq>` snapshot (falling back to older rotating snapshots if the newest fails validation), walks `NFI2` → `NSEC (0x990324DE)` → `NMEM (0xEE0420DD)`, validates known record strides (`40` bytes for Spike 1, `96` bytes for Spike 2) and 16-bit 1's-complement checksums (`~sum & 0xFFFF`), and extracts `Grand Champion` + `High Scores #1–#4` (enforcing monotonic descending order so shorter leaderboards never leak mode-champion slots).
+   - Mode Champions are omitted (1-page card) since Spike `.nv` files do not store mode label strings.
+   - Truncated/corrupt containers, unknown strides, or missing `0xEE0420DD` chunks skip gracefully as `SkippedSpike`.
+   - Central path resolution also checks `[Plugin.VPMU] PinMAMEPath`, `RefreshActiveRomHint()` accepts both `pinmame` and `vpmu` controller namespaces, and `OnGameEnd` uses a wider settle window (up to `900 ms`, still exiting early after 2 stable polls) when a Spike `.nv` is tracked.
+
+6. **Centrally Stored PinMAME / VPMU NVRAM & Shared `VPReg.ini` (Self-Contained Table Folders):**
+   - **Resolution order (matching upstream VPX 10.9 `PinMAMEPlugin.cpp`, VPMU, & `FileLocator.cpp`):**
      1. Table-local `<TableDir>\pinmame\nvram\` and `<TableDir>\user\VPReg.ini` always take priority.
-     2. Central PinMAME NVRAM: `[Plugin.PinMAME]` `PinMAMEPath` (table `.ini` override first, then `VPinballX.ini`) → `<PinMAMEPath>\nvram`; if unset on Windows, dynamically query Visual PinMAME Registry (`HKCU\Software\Freeware\Visual PinMame\globals\nvram_directory`, else registered VPinMAME CLSID install folder or first `rompath` parent + `\nvram`) via `LoadLibraryW(L"advapi32.dll")` so `plugin-highscorecards64.dll` keeps `KERNEL32.dll`-only PE imports.
+     2. Central PinMAME / VPMU NVRAM: `[Plugin.PinMAME] PinMAMEPath` and `[Plugin.VPMU] PinMAMEPath` (table `.ini` override first, then `VPinballX.ini`) → `<PinMAMEPath>\nvram` (deduplicated); if `[Plugin.PinMAME] PinMAMEPath` is unset on Windows, dynamically query Visual PinMAME Registry (`HKCU\Software\Freeware\Visual PinMame\globals\nvram_directory`, else registered VPinMAME CLSID install folder or first `rompath` parent + `\nvram`) via `LoadLibraryW(L"advapi32.dll")` so `plugin-highscorecards64.dll` keeps `KERNEL32.dll`-only PE imports.
      3. Central/fallback `VPReg.ini`: `<VPXAppDir>\user\VPReg.ini`.
    - **Strict safety rules (never read another table's scores):**
      - Central NVRAM directories are **only** queried by exact `<rom>.nv` match (from live `CTLPI_CONTROLLERS` ROM hint during gameplay or a previously learned `rom_name` in `state_cache.json`). Unplayed central-NVRAM tables return `SkippedCentralNvram` during batch runs, with clear notices in the Frontend Plugins menu, batch summary/toast, log, and CLI.
@@ -196,9 +203,9 @@ All extractors operate **strictly read-only** and produce a normalized internal 
      - Batch enumeration scans `Frontend.TableFolders` recursively (skipping VPX asset subfolders: `medias`, `cache`, `user`, `autosave`, `music`, `altsound`, `altcolor`, `pinmame`, `pupvideos`, `serum`, `vni`, `scripts`, `dmd`).
      - Flat multi-`.vpx` directories (`>1` `.vpx`/`.vpz` directly in one directory) are safely guarded and skipped on both `OnGameEnd` and batch runs to prevent colliding `(HighScores)` media files and VPX 10.9 `TableCatalog::SelectMediaSet` (`matchRank = 0`) bleed-through onto sibling tables.
 
-6. **Graceful Skip Policy (Zero Errors / Zero Broken Files):**
-   - **Stern Spike 1/2 via VPMU (`S1ST`/`S1NV` containers)** (e.g., `dpool_116`, `ehoh_113h`, `gbust_117h`, `jpark_116`, `swars_131h`): detect header signature or missing map, log an `INFO` skip message, and exit cleanly without writing or deleting anything.
-   - **Tables with no score file yet** or **unreadable/corrupt files**: skip cleanly and log concisely.
+7. **Graceful Skip Policy (Zero Errors / Zero Broken Files):**
+   - **Unsupported/corrupt Stern Spike containers** (unknown stride, failed checksum across all `LKRAM` snapshots, truncated archive): log an `INFO` skip message (`SKIP_SPIKE`) and exit cleanly without writing or deleting anything.
+   - **Non-Spike VPMU systems** (CGC, Pedretti, Spooky, American Pinball), **tables with no score file yet**, or **unmapped/corrupt classic `.nv` files**: skip cleanly (`SKIP_UNMAPPED` / `SKIP_NO_SOURCE`) and log concisely.
 
 ---
 
@@ -220,7 +227,8 @@ VPX-HighScore-Cards-Plugin\
 │   ├── include\hsc\
 │   └── src\
 │       ├── memmap_loader.cpp            # Bundled VPX memmaps + rom_aliases + custom_maps
-│       ├── nvram_extractor.cpp          # Binary .nv decoding (bcd/ch/int) + multi-.nv mtime picker
+│       ├── spike_nvram_extractor.cpp    # Stern Spike 1/2 S1ST/S1NV LKRAM NFI2/NMEM parser
+│       ├── nvram_extractor.cpp          # Binary .nv decoding (bcd/ch/int) + Spike & multi-.nv picker
 │       ├── vpreg_extractor.cpp          # VPReg.ini parser + descending score sort
 │       ├── score_extractor.cpp          # Unified PinMAME -> VPReg extractor
 │       ├── content_hash.cpp             # Canonical FIPS 180-4 SHA-256 render-state hash
@@ -278,7 +286,7 @@ AppData\Roaming\VPinballX\10.9\plugins\HighScoreCards\
 1. **`OnGameStart:1`:** Record the active table's directory, `.vpx` stem (via `VPXPlugin::GetTableInfo`), and initial mtime/size snapshots of any `.nv` / `VPReg.ini` score files.
 2. **`OnGameEnd:1` (Pure ASYNC + Clean Unload Join):**
    - **Engine Flush Timing:** Both PinMAME `.nv` (`~31–32 ms`) and VBScript `VPReg.ini` (`~16 ms`) flush **on the main thread *after* `OnGameEnd:1` returns**. Blocking synchronously inside `OnGameEnd:1` observes stale pre-game files. Because VPX 10.9 unloads and reloads plugins when transitioning from a table back to the Frontend, joining our async worker thread inside `HighScoreCardsPluginUnload()` guarantees both (a) fresh post-flush score reads and (b) atomic `.apng` completion on disk *before* `FrontendUI` initializes (~500–600 ms later).
-   - **Settle Poll:** The async worker polls tracked score file mtimes every `15 ms` (up to `300 ms`), exiting after 2 consecutive stable polls following a detected change (`~47–64 ms` typical) or after `120 ms` if no score file was modified.
+   - **Settle Poll:** The async worker polls tracked score file mtimes every `15 ms` (up to `300 ms`, or `900 ms` when a Stern Spike `S1ST`/`S1NV` `.nv` is tracked), exiting after 2 consecutive stable polls following a detected change (`~47–64 ms` typical for classic PinMAME) or after `120 ms` (`350 ms` for Spike) if no score file was modified.
    - **Hash-Gated Fast Path:** Extract `HighScoreData` and compute the canonical **render state hash**:
      `Hash(canonical_scores_json + Style + BackgroundOpacity + HighlightInitials + renderer_version)`.
      Compare against `state_cache.json`. If identical and `<TableDir>\medias\(HighScores) <TableFolderName>.apng` exists, return immediately (<1 ms overhead, zero disk writes).
