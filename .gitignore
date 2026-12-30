@@ -1,0 +1,43 @@
+# Build outputs & CMake
+build/
+dist/
+out/
+CMakeUserPresets.json
+*.obj
+*.o
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.dll
+*.exe
+*.so
+*.dylib
+
+# IDE / Editor / Local Agent Workspace
+.vs/
+.vscode/
+*.user
+*.suo
+GEMINI.md
+
+# Runtime state, logs & local scratch
+*.log
+state_cache.json
+*.tmp
+.hsc_tmp_*
+
+# Never commit copyrighted ROMs or unvetted live cabinet dumps
+tests/local_fixtures/
+*.zip
+*.nv
+*.cROMc
+*.vni
+*.pal
+*.vpx
+*.directb2s
+
+# OS clutter
+Thumbs.db
+Desktop.ini
+.DS_Store

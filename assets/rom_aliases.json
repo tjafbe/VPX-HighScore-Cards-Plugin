@@ -1,0 +1,6 @@
+{
+  "_comment": "Fallback ROM clone aliases resolved only when a ROM name is not found directly in VPX's bundled memmaps/index.json.",
+  "aliases": {
+    "quicksic": "quicksil"
+  }
+}

@@ -1,0 +1,112 @@
+{
+  "_notes": [
+    "Truck Stop (Bally 1988, MPU-6803) custom high-score memory map.",
+    "Initials use Bally 6803 alphanumeric display encoding (0x11='A'..0x2A='Z', 0x4F=' ').",
+    "Scores are 4-byte big-endian packed BCD starting at NVRAM offset 0x0420."
+  ],
+  "_metadata": {
+    "platform": "bally-6803",
+    "roms": [
+      "trucksp2",
+      "trucksp3"
+    ]
+  },
+  "endian": "big",
+  "char_map": {
+    "0x00": "0",
+    "0x01": "1",
+    "0x02": "2",
+    "0x03": "3",
+    "0x04": "4",
+    "0x05": "5",
+    "0x06": "6",
+    "0x07": "7",
+    "0x08": "8",
+    "0x09": "9",
+    "0x11": "A",
+    "0x12": "B",
+    "0x13": "C",
+    "0x14": "D",
+    "0x15": "E",
+    "0x16": "F",
+    "0x17": "G",
+    "0x18": "H",
+    "0x19": "I",
+    "0x1A": "J",
+    "0x1B": "K",
+    "0x1C": "L",
+    "0x1D": "M",
+    "0x1E": "N",
+    "0x1F": "O",
+    "0x20": "P",
+    "0x21": "Q",
+    "0x22": "R",
+    "0x23": "S",
+    "0x24": "T",
+    "0x25": "U",
+    "0x26": "V",
+    "0x27": "W",
+    "0x28": "X",
+    "0x29": "Y",
+    "0x2A": "Z",
+    "0x4F": " "
+  },
+  "high_scores": [
+    {
+      "label": "High Score #1",
+      "short_label": "1st",
+      "initials": {
+        "start": "0x0405",
+        "length": 3,
+        "encoding": "ch"
+      },
+      "score": {
+        "start": "0x0420",
+        "length": 4,
+        "encoding": "bcd"
+      }
+    },
+    {
+      "label": "High Score #2",
+      "short_label": "2nd",
+      "initials": {
+        "start": "0x0408",
+        "length": 3,
+        "encoding": "ch"
+      },
+      "score": {
+        "start": "0x0424",
+        "length": 4,
+        "encoding": "bcd"
+      }
+    },
+    {
+      "label": "High Score #3",
+      "short_label": "3rd",
+      "initials": {
+        "start": "0x040B",
+        "length": 3,
+        "encoding": "ch"
+      },
+      "score": {
+        "start": "0x0428",
+        "length": 4,
+        "encoding": "bcd"
+      }
+    },
+    {
+      "label": "High Score #4",
+      "short_label": "4th",
+      "initials": {
+        "start": "0x040E",
+        "length": 3,
+        "encoding": "ch"
+      },
+      "score": {
+        "start": "0x042C",
+        "length": 4,
+        "encoding": "bcd"
+      }
+    }
+  ]
+}
