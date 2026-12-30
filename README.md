@@ -4,7 +4,7 @@ A plugin for **Visual Pinball X 10.9** (Windows 64-bit) that reads your table hi
 
 It updates a table's card automatically whenever you finish a game, works on Portrait cabinets, Desktop monitors, and VR, and only reads your score files — it never edits your ROMs, NVRAM, or existing table media.
 
-> **Beta notice (`v0.9.0-beta.1`):** This is an early public beta for VPX 10.9 (`VPinballX_BGFX64.exe`). Bug reports, feedback, and custom ROM maps are very welcome!
+> **Beta notice (`v0.9.0-beta.2`):** This is an early public beta for VPX 10.9 (`VPinballX_BGFX64.exe`). Bug reports, feedback, and custom ROM maps are very welcome!
 
 ---
 
@@ -69,6 +69,8 @@ When finished, you should have:
 └── fonts\
 ```
 Installing in `%APPDATA%` keeps the plugin safely installed whenever you upgrade to a newer VPX 10.9 build.
+
+*Upgrading from an earlier beta?* Copy the new `HighScoreCards` folder over your existing `%APPDATA%\VPinballX\10.9\plugins\HighScoreCards\` folder — your VPX settings, `state_cache.json`, and any custom maps you added are preserved.
 
 ### Step 3 — Set Up Your Frontend Theme
 
@@ -180,7 +182,7 @@ The release zip includes `cli\highscorecards-cli.exe` if you prefer running batc
 # Force rebuild all cards in DMD style with initials highlighted
 .\highscorecards-cli.exe --library "C:\Virtual Pinball X\Tables" --style dmd --opacity 70 --highlight ACE --force
 
-# Rebuild a single table folder
+# Rebuild a single table folder (supports optional --central-nvram / --central-vpreg / --vpreg-section)
 .\highscorecards-cli.exe --table "C:\Virtual Pinball X\Tables\Attack from Mars" --style hud --opacity 65 --force
 ```
 
@@ -195,7 +197,7 @@ Requires Visual Studio 2022 Build Tools (MSVC x64) and CMake 3.24+:
 # Configure, build Release x64, and run unit tests
 .\scripts\build.ps1 -Config Release
 
-# Build, verify KERNEL32.dll-only imports, and create dist\HighScoreCards-v0.9.0-beta.1-win64.zip
+# Build, verify KERNEL32.dll-only imports, and create dist\HighScoreCards-v0.9.0-beta.2-win64.zip
 .\scripts\package_release.ps1
 ```
 
