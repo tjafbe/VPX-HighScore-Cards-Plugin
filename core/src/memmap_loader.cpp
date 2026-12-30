@@ -1,4 +1,5 @@
 #include "hsc/memmap_loader.h"
+#include "hsc/path_utf8.h"
 
 #include <algorithm>
 #include <cctype>
@@ -89,7 +90,7 @@ bool MemmapLoader::Initialize(
     if (!memmaps_dir_.empty() && std::filesystem::is_regular_file(index_path, ec)) {
         std::ifstream ifs(index_path);
         if (!ifs) {
-            error_out = "Unable to open memmaps index.json at " + index_path.string();
+            error_out = "Unable to open memmaps index.json at " + PathToUtf8(index_path);
             return false;
         }
         nlohmann::json idx_json;
@@ -107,7 +108,7 @@ bool MemmapLoader::Initialize(
             }
         }
     } else if (custom_maps_.empty()) {
-        error_out = "No memmaps index.json found at " + index_path.string() + " and no custom maps loaded";
+        error_out = "No memmaps index.json found at " + PathToUtf8(index_path) + " and no custom maps loaded";
         return false;
     }
 
@@ -147,9 +148,9 @@ void MemmapLoader::IndexCustomMapsFromDir(const std::filesystem::path& custom_di
 
     for (const auto& entry : std::filesystem::directory_iterator(custom_dir, ec)) {
         if (!entry.is_regular_file(ec)) continue;
-        if (ToLowerAscii(entry.path().extension().string()) != ".json") continue;
+        if (ToLowerAscii(PathToUtf8(entry.path().extension())) != ".json") continue;
 
-        const std::string stem = ToLowerAscii(entry.path().stem().string());
+        const std::string stem = ToLowerAscii(PathToUtf8(entry.path().stem()));
         if (!stem.empty()) {
             custom_maps_[stem] = entry.path();
         }
@@ -286,13 +287,13 @@ bool MemmapLoader::LoadRomMap(const std::string& rom_name, ResolvedRomMap& out_m
 
     std::ifstream ifs(out_map.map_path);
     if (!ifs) {
-        error_out = "Unable to open ROM map file: " + out_map.map_path.string();
+        error_out = "Unable to open ROM map file: " + PathToUtf8(out_map.map_path);
         return false;
     }
     try {
         ifs >> out_map.map_json;
     } catch (const std::exception& e) {
-        error_out = std::string("Failed to parse ROM map ") + out_map.map_path.string() + ": " + e.what();
+        error_out = std::string("Failed to parse ROM map ") + PathToUtf8(out_map.map_path) + ": " + e.what();
         return false;
     }
 

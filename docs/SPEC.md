@@ -184,7 +184,19 @@ All extractors operate **strictly read-only** and produce a normalized internal 
    - **Sort entries descending by numeric score** (essential because some original table scripts write slots out of order, e.g. *Darkest Dungeon* where `HighScore4 < HighScore5`).
    - Ignore blank/zero-score placeholder rows if valid nonzero scores exist.
 
-5. **Graceful Skip Policy (Zero Errors / Zero Broken Files):**
+5. **Centrally Stored PinMAME NVRAM & Shared `VPReg.ini` (Self-Contained Table Folders):**
+   - **Resolution order (matching upstream VPX 10.9 `PinMAMEPlugin.cpp` & `FileLocator.cpp`):**
+     1. Table-local `<TableDir>\pinmame\nvram\` and `<TableDir>\user\VPReg.ini` always take priority.
+     2. Central PinMAME NVRAM: `[Plugin.PinMAME]` `PinMAMEPath` (table `.ini` override first, then `VPinballX.ini`) → `<PinMAMEPath>\nvram`; if unset on Windows, dynamically query Visual PinMAME Registry (`HKCU\Software\Freeware\Visual PinMame\globals\nvram_directory`, else registered VPinMAME CLSID install folder or first `rompath` parent + `\nvram`) via `LoadLibraryW(L"advapi32.dll")` so `plugin-highscorecards64.dll` keeps `KERNEL32.dll`-only PE imports.
+     3. Central/fallback `VPReg.ini`: `<VPXAppDir>\user\VPReg.ini`.
+   - **Strict safety rules (never read another table's scores):**
+     - Central NVRAM directories are **only** queried by exact `<rom>.nv` match (from live `CTLPI_CONTROLLERS` ROM hint during gameplay or a previously learned `rom_name` in `state_cache.json`). Unplayed central-NVRAM tables return `SkippedCentralNvram` during batch runs, with clear notices in the Frontend Plugins menu, batch summary/toast, log, and CLI.
+     - Shared `VPReg.ini` sections are **only** extracted when identified via `OnGameStart`→`OnGameEnd` section diffing (`DiffChangedVPRegSection`) or a previously cached `vpreg_section` in `state_cache.json`. Unmodified first plays skip cleanly.
+   - **Recursive `TableFolders` & Flat-Folder Guard:**
+     - Batch enumeration scans `Frontend.TableFolders` recursively (skipping VPX asset subfolders: `medias`, `cache`, `user`, `autosave`, `music`, `altsound`, `altcolor`, `pinmame`, `pupvideos`, `serum`, `vni`, `scripts`, `dmd`).
+     - Flat multi-`.vpx` directories (`>1` `.vpx`/`.vpz` directly in one directory) are safely guarded and skipped on both `OnGameEnd` and batch runs to prevent colliding `(HighScores)` media files and VPX 10.9 `TableCatalog::SelectMediaSet` (`matchRank = 0`) bleed-through onto sibling tables.
+
+6. **Graceful Skip Policy (Zero Errors / Zero Broken Files):**
    - **Stern Spike 1/2 via VPMU (`S1ST`/`S1NV` containers)** (e.g., `dpool_116`, `ehoh_113h`, `gbust_117h`, `jpark_116`, `swars_131h`): detect header signature or missing map, log an `INFO` skip message, and exit cleanly without writing or deleting anything.
    - **Tables with no score file yet** or **unreadable/corrupt files**: skip cleanly and log concisely.
 

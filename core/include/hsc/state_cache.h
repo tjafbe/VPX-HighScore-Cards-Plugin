@@ -13,6 +13,8 @@ struct StateCacheEntry {
     std::string output_file;
     std::string source_file;
     std::string rom_name;
+    std::string vpreg_section;
+    bool is_central_source = false;
     int style = 0;
     int opacity = 65;
     std::string updated_utc;

@@ -1,4 +1,5 @@
 #include "font_engine.h"
+#include "hsc/path_utf8.h"
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -6,6 +7,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <fstream>
 #include <vector>
 
 namespace hsc::render {
@@ -60,6 +62,7 @@ FontFace::~FontFace() {
         FT_Done_Face(static_cast<FT_Face>(face_));
         face_ = nullptr;
     }
+    font_bytes_.clear();
     if (library_ != nullptr) {
         FT_Done_FreeType(static_cast<FT_Library>(library_));
         library_ = nullptr;
@@ -72,6 +75,8 @@ bool FontFace::Load(const std::filesystem::path& ttf_path, std::string& error_ou
         FT_Done_Face(static_cast<FT_Face>(face_));
         face_ = nullptr;
     }
+    font_bytes_.clear();
+
     if (library_ == nullptr) {
         FT_Library lib = nullptr;
         const FT_Error err = FT_Init_FreeType(&lib);
@@ -82,11 +87,36 @@ bool FontFace::Load(const std::filesystem::path& ttf_path, std::string& error_ou
         library_ = lib;
     }
 
+    // Read via wide-path std::ifstream and load with FT_New_Memory_Face so non-ASCII /
+    // Unicode Windows user profiles (%APPDATA%) never fail ANSI fopen or throw on .string().
+    std::ifstream ifs(ttf_path, std::ios::binary | std::ios::ate);
+    if (!ifs) {
+        error_out = "Failed to open font file '" + PathToUtf8(ttf_path) + "'";
+        return false;
+    }
+    const std::streamsize size = ifs.tellg();
+    if (size <= 0) {
+        error_out = "Font file is empty or unreadable: '" + PathToUtf8(ttf_path) + "'";
+        return false;
+    }
+    font_bytes_.resize(static_cast<size_t>(size));
+    ifs.seekg(0, std::ios::beg);
+    if (!ifs.read(reinterpret_cast<char*>(font_bytes_.data()), size)) {
+        font_bytes_.clear();
+        error_out = "Failed to read font file '" + PathToUtf8(ttf_path) + "'";
+        return false;
+    }
+
     FT_Face ft_face = nullptr;
-    const std::string path_str = ttf_path.string();
-    const FT_Error err = FT_New_Face(static_cast<FT_Library>(library_), path_str.c_str(), 0, &ft_face);
+    const FT_Error err = FT_New_Memory_Face(
+        static_cast<FT_Library>(library_),
+        font_bytes_.data(),
+        static_cast<FT_Long>(font_bytes_.size()),
+        0,
+        &ft_face);
     if (err != 0) {
-        error_out = "FT_New_Face failed for '" + path_str + "' (code " + std::to_string(err) + ")";
+        font_bytes_.clear();
+        error_out = "FT_New_Memory_Face failed for '" + PathToUtf8(ttf_path) + "' (code " + std::to_string(err) + ")";
         return false;
     }
     face_ = ft_face;

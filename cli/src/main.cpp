@@ -2,9 +2,11 @@
 #include "hsc/atomic_io.h"
 #include "hsc/batch_generator.h"
 #include "hsc/card_renderer.h"
+#include "hsc/central_paths.h"
 #include "hsc/content_hash.h"
 #include "hsc/memmap_loader.h"
 #include "hsc/nvram_extractor.h"
+#include "hsc/path_utf8.h"
 #include "hsc/score_extractor.h"
 #include "hsc/state_cache.h"
 #include "hsc/theme_yaml_sync.h"
@@ -42,9 +44,9 @@ void PrintUsage() {
     std::cout
         << "VPX HighScore Cards CLI (v" << HSC_VERSION_STRING << ")\n"
         << "Usage:\n"
-        << "  highscorecards-cli --library <TablesDir> --dry-run [--memmaps <dir>] [--assets <dir>]\n"
-        << "  highscorecards-cli --library <TablesDir> [--style hud|dmd] [--opacity 65] [--highlight ACE] [--missing-only] [--force] [--cache <state_cache.json>] [--memmaps <dir>] [--assets <dir>]\n"
-        << "  highscorecards-cli --table <TableDir> [--out <file.apng>] [--style hud|dmd] [--opacity 65] [--highlight ACE] [--rom <rom>] [--force] [--cache <state_cache.json>] [--dump-frames <dir>]\n"
+        << "  highscorecards-cli --library <TablesDir> --dry-run [--central-nvram <dir>] [--central-vpreg <file>] [--memmaps <dir>] [--assets <dir>]\n"
+        << "  highscorecards-cli --library <TablesDir> [--style hud|dmd] [--opacity 65] [--highlight ACE] [--missing-only] [--force] [--central-nvram <dir>] [--central-vpreg <file>] [--cache <state_cache.json>] [--memmaps <dir>] [--assets <dir>]\n"
+        << "  highscorecards-cli --table <TableDir> [--out <file.apng>] [--style hud|dmd] [--opacity 65] [--highlight ACE] [--rom <rom>] [--vpreg-section <sec>] [--central-nvram <dir>] [--central-vpreg <file>] [--force] [--cache <state_cache.json>] [--dump-frames <dir>]\n"
         << "  highscorecards-cli --fixture <FileOrDir> --out <file.apng> [--style hud|dmd] [--opacity 65] [--highlight ACE] [--dump-frames <dir>]\n"
         << "  highscorecards-cli --smoke-out <file.apng> [--style hud|dmd] [--opacity 65] [--highlight ACE] [--two-page] [--dump-frames <dir>]\n";
 }
@@ -65,7 +67,7 @@ bool DumpDebugFrames(
         if (!hsc::WriteFileAtomic(dst, png.data(), png.size(), error_out)) {
             return false;
         }
-        std::cout << "  Dumped frame: " << dst.string() << " (" << png.size() << " bytes)\n";
+        std::cout << "  Dumped frame: " << hsc::PathToUtf8(dst) << " (" << png.size() << " bytes)\n";
     }
     return true;
 }
@@ -94,17 +96,19 @@ int RunLibraryMode(
     const std::filesystem::path& assets_dir,
     const hsc::RenderSettings& render_cfg,
     hsc::StateCache* cache,
+    const hsc::CentralScorePaths& central_paths,
     bool dry_run,
     bool force,
     bool missing_only)
 {
     std::error_code ec;
     if (!std::filesystem::is_directory(library_dir, ec)) {
-        std::cerr << "Library directory not found: " << library_dir.string() << "\n";
+        std::cerr << "Library directory not found: " << hsc::PathToUtf8(library_dir) << "\n";
         return 1;
     }
 
-    const auto table_dirs = hsc::EnumerateTableFolders({ library_dir });
+    size_t skipped_flat = 0;
+    const auto table_dirs = hsc::EnumerateTableFolders({ library_dir }, &skipped_flat);
     const auto t0 = std::chrono::steady_clock::now();
 
     int count_ok = 0;
@@ -115,6 +119,7 @@ int RunLibraryMode(
     int count_spike = 0;
     int count_unmapped = 0;
     int count_no_source = 0;
+    int count_central_nvram = 0;
     int count_disabled = 0;
     int count_error = 0;
     int count_written = 0;
@@ -126,18 +131,35 @@ int RunLibraryMode(
 
     size_t since_save = 0;
     for (const auto& tdir : table_dirs) {
-        const std::string tname = tdir.filename().string();
+        const std::string tname = hsc::PathToUtf8(tdir.filename());
+
+        std::string cached_rom;
+        std::string cached_vpreg_sec;
+        if (cache) {
+            hsc::StateCacheEntry ce;
+            if (cache->Lookup(tdir, ce)) {
+                cached_rom = ce.rom_name;
+                cached_vpreg_sec = ce.vpreg_section;
+            }
+        }
 
         if (dry_run) {
-            const hsc::ExtractionResult res = hsc::ExtractTableHighScores(tdir, loader);
+            hsc::ExtractionContext ext_ctx;
+            ext_ctx.preferred_rom = cached_rom;
+            ext_ctx.preferred_vpreg_section = cached_vpreg_sec;
+            ext_ctx.central_nvram_dirs = central_paths.nvram_dirs;
+            ext_ctx.central_vpreg_path = central_paths.vpreg_path;
+
+            const hsc::ExtractionResult res = hsc::ExtractTableHighScores(tdir, loader, ext_ctx);
             if (!res.Ok()) {
                 switch (res.status) {
-                    case hsc::ExtractionStatus::SkippedSpike:    ++count_spike; break;
-                    case hsc::ExtractionStatus::SkippedUnmapped: ++count_unmapped; break;
-                    case hsc::ExtractionStatus::SkippedNoSource: ++count_no_source; break;
-                    default:                                     ++count_error; break;
+                    case hsc::ExtractionStatus::SkippedSpike:        ++count_spike; break;
+                    case hsc::ExtractionStatus::SkippedUnmapped:     ++count_unmapped; break;
+                    case hsc::ExtractionStatus::SkippedNoSource:     ++count_no_source; break;
+                    case hsc::ExtractionStatus::SkippedCentralNvram: ++count_central_nvram; break;
+                    default:                                         ++count_error; break;
                 }
-                std::cout << "[" << std::left << std::setw(14) << hsc::ExtractionStatusToString(res.status) << "] "
+                std::cout << "[" << std::left << std::setw(18) << hsc::ExtractionStatusToString(res.status) << "] "
                           << tname << " -- " << res.detail << "\n";
                 continue;
             }
@@ -153,7 +175,7 @@ int RunLibraryMode(
                 const auto& top = res.data.high_scores[0];
                 top_preview = (top.initials.empty() ? "" : (top.initials + " ")) + top.score_formatted;
             }
-            std::cout << "[" << std::left << std::setw(14) << "OK" << "] "
+            std::cout << "[" << std::left << std::setw(18) << "OK" << "] "
                       << tname
                       << " | src=" << (res.data.source_type == hsc::ScoreSourceType::PinMAME ? ("PinMAME:" + res.data.rom_name) : "VPReg")
                       << " | hs=" << res.data.high_scores.size()
@@ -165,6 +187,10 @@ int RunLibraryMode(
         }
 
         hsc::TableGenOptions opts;
+        opts.preferred_rom = cached_rom;
+        opts.preferred_vpreg_section = cached_vpreg_sec;
+        opts.central_nvram_dirs = central_paths.nvram_dirs;
+        opts.central_vpreg_path = central_paths.vpreg_path;
         opts.enable_for_table = hsc::ReadTableEnableForTableOverride(tdir);
         opts.remove_if_disabled = false;
         opts.force = force;
@@ -177,39 +203,47 @@ int RunLibraryMode(
                 ++count_ok;
                 ++count_written;
                 ++since_save;
-                std::cout << "[" << std::left << std::setw(14) << "GENERATED" << "] "
+                std::cout << "[" << std::left << std::setw(18) << "GENERATED" << "] "
                           << tname << " (" << res.bytes_written << " bytes, " << res.total_ms << " ms)\n";
                 break;
             case hsc::TableGenOutcome::SkippedUnchanged:
                 ++count_ok;
                 ++count_unchanged;
-                std::cout << "[" << std::left << std::setw(14) << "SKIP_UNCHANGED" << "] "
+                std::cout << "[" << std::left << std::setw(18) << "SKIP_UNCHANGED" << "] "
                           << tname << " (" << res.total_ms << " ms)\n";
                 break;
             case hsc::TableGenOutcome::SkippedExists:
                 ++count_unchanged;
-                std::cout << "[" << std::left << std::setw(14) << "SKIP_EXISTS" << "] " << tname << "\n";
+                std::cout << "[" << std::left << std::setw(18) << "SKIP_EXISTS" << "] " << tname << "\n";
                 break;
             case hsc::TableGenOutcome::SkippedDisabled:
             case hsc::TableGenOutcome::RemovedDisabled:
                 ++count_disabled;
-                std::cout << "[" << std::left << std::setw(14) << "SKIP_DISABLED" << "] " << tname << "\n";
+                std::cout << "[" << std::left << std::setw(18) << "SKIP_DISABLED" << "] " << tname << "\n";
                 break;
             case hsc::TableGenOutcome::SkippedSpike:
                 ++count_spike;
-                std::cout << "[" << std::left << std::setw(14) << "SKIP_SPIKE" << "] " << tname << " -- " << res.detail << "\n";
+                std::cout << "[" << std::left << std::setw(18) << "SKIP_SPIKE" << "] " << tname << " -- " << res.detail << "\n";
                 break;
             case hsc::TableGenOutcome::SkippedUnmapped:
                 ++count_unmapped;
-                std::cout << "[" << std::left << std::setw(14) << "SKIP_UNMAPPED" << "] " << tname << " -- " << res.detail << "\n";
+                std::cout << "[" << std::left << std::setw(18) << "SKIP_UNMAPPED" << "] " << tname << " -- " << res.detail << "\n";
                 break;
             case hsc::TableGenOutcome::SkippedNoSource:
                 ++count_no_source;
-                std::cout << "[" << std::left << std::setw(14) << "SKIP_NO_SOURCE" << "] " << tname << " -- " << res.detail << "\n";
+                std::cout << "[" << std::left << std::setw(18) << "SKIP_NO_SOURCE" << "] " << tname << " -- " << res.detail << "\n";
+                break;
+            case hsc::TableGenOutcome::SkippedCentralNvram:
+                ++count_central_nvram;
+                std::cout << "[" << std::left << std::setw(18) << "SKIP_CENTRAL_NVRAM" << "] " << tname << " -- " << res.detail << "\n";
+                break;
+            case hsc::TableGenOutcome::SkippedFlatFolder:
+                ++skipped_flat;
+                std::cout << "[" << std::left << std::setw(18) << "SKIP_FLAT_FOLDER" << "] " << tname << " -- " << res.detail << "\n";
                 break;
             case hsc::TableGenOutcome::Error:
                 ++count_error;
-                std::cerr << "[" << std::left << std::setw(14) << "ERROR" << "] " << tname << " -- " << res.detail << "\n";
+                std::cerr << "[" << std::left << std::setw(18) << "ERROR" << "] " << tname << " -- " << res.detail << "\n";
                 break;
         }
 
@@ -241,6 +275,9 @@ int RunLibraryMode(
     std::cout << "  Skipped Spike:   " << count_spike << "\n"
               << "  Skipped Unmapped:" << count_unmapped << "\n"
               << "  Skipped NoSource:" << count_no_source << "\n"
+              << "  Skipped Central: " << count_central_nvram
+              << (count_central_nvram > 0 ? " (play table once in VPX to identify ROM)" : "") << "\n"
+              << "  Skipped FlatDirs:" << skipped_flat << "\n"
               << "  Errors:          " << count_error << "\n";
     return (count_error == 0) ? 0 : 2;
 }
@@ -259,7 +296,9 @@ int main(int argc, char* argv[]) {
     std::filesystem::path out_path;
     std::filesystem::path dump_frames_dir;
     std::filesystem::path cache_path;
+    hsc::CentralScorePaths central_paths;
     std::string preferred_rom;
+    std::string preferred_vpreg_section;
     bool dry_run = false;
     bool force = false;
     bool missing_only = false;
@@ -280,9 +319,12 @@ int main(int argc, char* argv[]) {
         else if (arg == "--force") force = true;
         else if (arg == "--missing-only") missing_only = true;
         else if (arg == "--no-cache") no_cache = true;
-        else if (arg == "--cache" && next(val)) cache_path = val;
+        else if (arg == "--cache" && next(val)) cache_path = hsc::PathFromUtf8OrNative(val);
+        else if (arg == "--central-nvram" && next(val)) central_paths.nvram_dirs.push_back(hsc::PathFromUtf8OrNative(val));
+        else if (arg == "--central-vpreg" && next(val)) central_paths.vpreg_path = hsc::PathFromUtf8OrNative(val);
+        else if (arg == "--vpreg-section" && next(val)) preferred_vpreg_section = val;
         else if (arg == "--rom" && next(val)) preferred_rom = val;
-        else if (arg == "--table" && next(val)) table_dir = val;
+        else if (arg == "--table" && next(val)) table_dir = hsc::PathFromUtf8OrNative(val);
         else if (arg == "--fixture" && next(val)) fixture_path = val;
         else if (arg == "--fixture-nv" && next(val)) fixture_nv = val;
         else if (arg == "--fixture-vpreg" && next(val)) fixture_vpreg = val;
@@ -350,13 +392,16 @@ int main(int argc, char* argv[]) {
 
     // 1. Library audit / batch mode
     if (!library_dir.empty()) {
-        return RunLibraryMode(library_dir, loader, assets_dir, render_cfg, cache_ptr, dry_run, force, missing_only);
+        return RunLibraryMode(library_dir, loader, assets_dir, render_cfg, cache_ptr, central_paths, dry_run, force, missing_only);
     }
 
     // 2. Hash-gated table generation mode (when writing directly to table's medias folder)
     if (!table_dir.empty() && out_path.empty() && dump_frames_dir.empty() && !dry_run) {
         hsc::TableGenOptions opts;
         opts.preferred_rom = preferred_rom;
+        opts.preferred_vpreg_section = preferred_vpreg_section;
+        opts.central_nvram_dirs = central_paths.nvram_dirs;
+        opts.central_vpreg_path = central_paths.vpreg_path;
         opts.enable_for_table = hsc::ReadTableEnableForTableOverride(table_dir);
         opts.remove_if_disabled = true;
         opts.force = force;
@@ -365,7 +410,7 @@ int main(int argc, char* argv[]) {
 
         const auto res = hsc::GenerateTableCard(table_dir, loader, assets_dir, render_cfg, cache_ptr, opts);
         std::cout << "[" << hsc::TableGenOutcomeToString(res.outcome) << "] "
-                  << table_dir.filename().string()
+                  << hsc::PathToUtf8(table_dir.filename())
                   << " | timingMs(extract=" << res.extract_ms
                   << ",render=" << res.render_ms
                   << ",write=" << res.write_ms
@@ -399,17 +444,17 @@ int main(int argc, char* argv[]) {
                 return 2;
             }
             data = res.data;
-            std::cout << "Extracted from: " << res.source_file.string() << " (" << res.detail << ")\n";
+            std::cout << "Extracted from: " << hsc::PathToUtf8(res.source_file) << " (" << res.detail << ")\n";
         } else {
-            const std::string ext = ToLowerAscii(fixture_path.extension().string());
+            const std::string ext = ToLowerAscii(hsc::PathToUtf8(fixture_path.extension()));
             if (ext == ".nv") {
-                const auto st = hsc::ExtractPinMameNv(fixture_path, loader, fixture_path.stem().string(), data, err);
+                const auto st = hsc::ExtractPinMameNv(fixture_path, loader, hsc::PathToUtf8(fixture_path.stem()), data, err);
                 if (st != hsc::ExtractionStatus::Ok) {
                     std::cerr << "NVRAM extraction failed [" << hsc::ExtractionStatusToString(st) << "]: " << err << "\n";
                     return 2;
                 }
             } else {
-                const auto st = hsc::ExtractVPRegIni(fixture_path, fixture_path.stem().string(), data, err);
+                const auto st = hsc::ExtractVPRegIni(fixture_path, hsc::PathToUtf8(fixture_path.stem()), data, err);
                 if (st != hsc::ExtractionStatus::Ok) {
                     std::cerr << "VPReg extraction failed [" << hsc::ExtractionStatusToString(st) << "]: " << err << "\n";
                     return 2;
@@ -417,26 +462,31 @@ int main(int argc, char* argv[]) {
             }
         }
     } else if (!fixture_nv.empty()) {
-        const auto st = hsc::ExtractPinMameNv(fixture_nv, loader, fixture_nv.stem().string(), data, err);
+        const auto st = hsc::ExtractPinMameNv(fixture_nv, loader, hsc::PathToUtf8(fixture_nv.stem()), data, err);
         if (st != hsc::ExtractionStatus::Ok) {
             std::cerr << "NVRAM extraction failed [" << hsc::ExtractionStatusToString(st) << "]: " << err << "\n";
             return 2;
         }
     } else if (!fixture_vpreg.empty()) {
-        const auto st = hsc::ExtractVPRegIni(fixture_vpreg, fixture_vpreg.stem().string(), data, err);
+        const auto st = hsc::ExtractVPRegIni(fixture_vpreg, hsc::PathToUtf8(fixture_vpreg.stem()), data, err);
         if (st != hsc::ExtractionStatus::Ok) {
             std::cerr << "VPReg extraction failed [" << hsc::ExtractionStatusToString(st) << "]: " << err << "\n";
             return 2;
         }
     } else if (!table_dir.empty()) {
-        const auto res = hsc::ExtractTableHighScores(table_dir, loader, preferred_rom);
+        hsc::ExtractionContext ext_ctx;
+        ext_ctx.preferred_rom = preferred_rom;
+        ext_ctx.preferred_vpreg_section = preferred_vpreg_section;
+        ext_ctx.central_nvram_dirs = central_paths.nvram_dirs;
+        ext_ctx.central_vpreg_path = central_paths.vpreg_path;
+        const auto res = hsc::ExtractTableHighScores(table_dir, loader, ext_ctx);
         if (!res.Ok()) {
             std::cerr << "Table extraction skipped/failed ["
                       << hsc::ExtractionStatusToString(res.status) << "]: " << res.detail << "\n";
             return 2;
         }
         data = res.data;
-        std::cout << "Extracted from: " << res.source_file.string() << " (" << res.detail << ")\n";
+        std::cout << "Extracted from: " << hsc::PathToUtf8(res.source_file) << " (" << res.detail << ")\n";
     } else {
         PrintUsage();
         return 1;
@@ -482,7 +532,7 @@ int main(int argc, char* argv[]) {
             std::cerr << "Write failed: " << err << "\n";
             return 4;
         }
-        std::cout << "Wrote " << apng_bytes.size() << " bytes atomically to " << written.string() << "\n";
+        std::cout << "Wrote " << apng_bytes.size() << " bytes atomically to " << hsc::PathToUtf8(written) << "\n";
         return 0;
     }
 
@@ -496,6 +546,6 @@ int main(int argc, char* argv[]) {
         return 4;
     }
 
-    std::cout << "Wrote " << apng_bytes.size() << " bytes atomically to " << out_path.string() << "\n";
+    std::cout << "Wrote " << apng_bytes.size() << " bytes atomically to " << hsc::PathToUtf8(out_path) << "\n";
     return 0;
 }

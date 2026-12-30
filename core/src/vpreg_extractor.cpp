@@ -1,4 +1,5 @@
 #include "hsc/vpreg_extractor.h"
+#include "hsc/path_utf8.h"
 
 #include <algorithm>
 #include <cctype>
@@ -51,13 +52,117 @@ bool IsPlaceholderName(const std::string& name) {
     return (t == "---" || t == "..." || t == "___" || t == "   ");
 }
 
+bool IsVPRegScoreKey(const std::string& key_lower) {
+    if (key_lower == "grandchampion" || key_lower == "gcscore" || key_lower == "grandchampionscore") {
+        return true;
+    }
+    if (key_lower.rfind("highscore", 0) == 0) {
+        const std::string rest = key_lower.substr(9);
+        size_t idx_end = 0;
+        while (idx_end < rest.size() && std::isdigit(static_cast<unsigned char>(rest[idx_end]))) {
+            ++idx_end;
+        }
+        if (idx_end > 0) {
+            const std::string suffix = rest.substr(idx_end);
+            return suffix.empty() || suffix == "score";
+        }
+    }
+    return false;
+}
+
 } // namespace
+
+VPRegSectionSnapshot SnapshotVPRegSections(const std::filesystem::path& vpreg_path) {
+    VPRegSectionSnapshot snap;
+    std::error_code ec;
+    if (vpreg_path.empty() || !std::filesystem::is_regular_file(vpreg_path, ec)) {
+        return snap;
+    }
+    std::ifstream ifs(vpreg_path);
+    if (!ifs) return snap;
+
+    std::map<std::string, std::vector<std::string>> sec_lines;
+    std::map<std::string, std::string> sec_orig_names;
+    std::map<std::string, bool> sec_has_scores;
+
+    std::string current_sec_lower;
+    std::string line;
+    bool first_line = true;
+    while (std::getline(ifs, line)) {
+        if (first_line) {
+            first_line = false;
+            if (line.size() >= 3 &&
+                static_cast<uint8_t>(line[0]) == 0xEF &&
+                static_cast<uint8_t>(line[1]) == 0xBB &&
+                static_cast<uint8_t>(line[2]) == 0xBF) {
+                line.erase(0, 3);
+            }
+        }
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const std::string t = TrimAscii(line);
+        if (t.empty() || t[0] == ';' || t[0] == '#') continue;
+
+        if (t.front() == '[' && t.back() == ']') {
+            const std::string orig = TrimAscii(t.substr(1, t.size() - 2));
+            current_sec_lower = ToLowerAscii(orig);
+            if (!current_sec_lower.empty() && sec_orig_names.find(current_sec_lower) == sec_orig_names.end()) {
+                sec_orig_names[current_sec_lower] = orig;
+            }
+            continue;
+        }
+        if (current_sec_lower.empty()) continue;
+
+        const size_t eq = t.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string key = ToLowerAscii(TrimAscii(t.substr(0, eq)));
+        const std::string val = TrimAscii(t.substr(eq + 1));
+        sec_lines[current_sec_lower].push_back(key + "=" + val);
+        if (IsVPRegScoreKey(key)) {
+            uint64_t num = 0;
+            if (ParseUintDigits(val, num)) {
+                sec_has_scores[current_sec_lower] = true;
+            }
+        }
+    }
+
+    for (auto& [sec_lower, lines] : sec_lines) {
+        std::sort(lines.begin(), lines.end());
+        VPRegSectionInfo info;
+        info.name = sec_orig_names[sec_lower];
+        info.has_score_keys = sec_has_scores[sec_lower];
+        for (const auto& l : lines) {
+            info.body_digest += l;
+            info.body_digest.push_back('\n');
+        }
+        snap.sections[sec_lower] = std::move(info);
+    }
+    return snap;
+}
+
+std::string DiffChangedVPRegSection(
+    const VPRegSectionSnapshot& before,
+    const VPRegSectionSnapshot& after)
+{
+    std::vector<std::string> changed_score_sections;
+    for (const auto& [sec_lower, info] : after.sections) {
+        if (!info.has_score_keys) continue;
+        const auto it = before.sections.find(sec_lower);
+        if (it == before.sections.end() || it->second.body_digest != info.body_digest) {
+            changed_score_sections.push_back(info.name);
+        }
+    }
+    if (changed_score_sections.size() == 1) {
+        return changed_score_sections.front();
+    }
+    return {};
+}
 
 ExtractionStatus ExtractVPRegIni(
     const std::filesystem::path& vpreg_path,
     const std::string& table_name,
     HighScoreData& out_data,
-    std::string& detail_out)
+    std::string& detail_out,
+    const std::string& required_section)
 {
     detail_out.clear();
     out_data = {};
@@ -66,7 +171,7 @@ ExtractionStatus ExtractVPRegIni(
 
     std::ifstream ifs(vpreg_path);
     if (!ifs) {
-        detail_out = "Unable to open VPReg.ini: " + vpreg_path.string();
+        detail_out = "Unable to open VPReg.ini: " + PathToUtf8(vpreg_path);
         return ExtractionStatus::Error;
     }
 
@@ -153,13 +258,18 @@ ExtractionStatus ExtractVPRegIni(
         }
     }
 
-    // Choose the section with the most nonzero score entries (tie-break by total score entries)
+    // Choose the section: when `required_section` is specified (shared/central VPReg.ini),
+    // strictly match only that section; otherwise choose the section with the most nonzero scores.
+    const std::string req_lower = ToLowerAscii(TrimAscii(required_section));
     const std::map<int, Slot>* best_map = nullptr;
     std::string best_section;
     size_t best_nonzero = 0;
     size_t best_total = 0;
 
     for (const auto& [sec, slots] : section_slots) {
+        if (!req_lower.empty() && ToLowerAscii(sec) != req_lower) {
+            continue;
+        }
         size_t nonzero = 0;
         size_t total = 0;
         for (const auto& [id, sl] : slots) {
@@ -177,7 +287,11 @@ ExtractionStatus ExtractVPRegIni(
     }
 
     if (best_map == nullptr || best_total == 0) {
-        detail_out = "No HighScore entries found in VPReg.ini";
+        if (!req_lower.empty()) {
+            detail_out = "No HighScore entries found in VPReg.ini section [" + required_section + "]";
+        } else {
+            detail_out = "No HighScore entries found in VPReg.ini";
+        }
         return ExtractionStatus::SkippedNoSource;
     }
 
@@ -245,6 +359,7 @@ ExtractionStatus ExtractVPRegIni(
         }
     }
 
+    out_data.vpreg_section = best_section;
     out_data.high_scores = std::move(entries);
     out_data.is_hstd_only = (!out_data.high_scores.empty() && !any_init);
     detail_out = "vpreg:[" + best_section + "]";

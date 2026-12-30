@@ -1,4 +1,5 @@
 #include "hsc/atomic_io.h"
+#include "hsc/path_utf8.h"
 
 #include <atomic>
 #include <filesystem>
@@ -94,7 +95,7 @@ bool WriteFileAtomic(
 
     return true;
 #else
-    const std::filesystem::path tmp_path = parent / (".hsc_tmp_" + std::to_string(seq) + "_" + target.filename().string());
+    const std::filesystem::path tmp_path = parent / PathFromUtf8(".hsc_tmp_" + std::to_string(seq) + "_" + PathToUtf8(target.filename()));
     {
         std::ofstream ofs(tmp_path, std::ios::binary | std::ios::trunc);
         if (!ofs) {

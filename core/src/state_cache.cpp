@@ -1,5 +1,6 @@
 #include "hsc/state_cache.h"
 #include "hsc/atomic_io.h"
+#include "hsc/path_utf8.h"
 
 #include <nlohmann/json.hpp>
 
@@ -76,7 +77,7 @@ bool StateCache::Load(const std::filesystem::path& cache_path, std::string& erro
 
     std::ifstream ifs(cache_path_, std::ios::binary);
     if (!ifs) {
-        error_out = "Unable to open state cache: " + cache_path_.string();
+        error_out = "Unable to open state cache: " + PathToUtf8(cache_path_);
         return false;
     }
 
@@ -99,6 +100,8 @@ bool StateCache::Load(const std::filesystem::path& cache_path, std::string& erro
                 e.output_file = val.value("output_file", "");
                 e.source_file = val.value("source_file", "");
                 e.rom_name = val.value("rom_name", "");
+                e.vpreg_section = val.value("vpreg_section", "");
+                e.is_central_source = val.value("is_central_source", false);
                 e.style = val.value("style", 0);
                 e.opacity = val.value("opacity", 65);
                 e.updated_utc = val.value("updated_utc", "");
@@ -135,6 +138,8 @@ bool StateCache::Save(std::string& error_out) {
                 {"output_file", e.output_file},
                 {"source_file", e.source_file},
                 {"rom_name", e.rom_name},
+                {"vpreg_section", e.vpreg_section},
+                {"is_central_source", e.is_central_source},
                 {"style", e.style},
                 {"opacity", e.opacity},
                 {"updated_utc", e.updated_utc}

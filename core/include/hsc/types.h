@@ -21,6 +21,7 @@ enum class ExtractionStatus {
     SkippedSpike,
     SkippedUnmapped,
     SkippedNoSource,
+    SkippedCentralNvram,
     Error
 };
 
@@ -44,6 +45,8 @@ struct HighScoreData {
     std::string table_name;
     ScoreSourceType source_type = ScoreSourceType::Unknown;
     std::string rom_name;
+    std::string vpreg_section;
+    bool is_central_source = false;
     std::vector<HighScoreEntry> high_scores;
     std::vector<ModeChampionEntry> mode_champions;
     bool is_hstd_only = false;

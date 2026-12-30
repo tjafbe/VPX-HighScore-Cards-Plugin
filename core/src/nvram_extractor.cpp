@@ -1,4 +1,5 @@
 #include "hsc/nvram_extractor.h"
+#include "hsc/path_utf8.h"
 
 #include <nlohmann/json.hpp>
 
@@ -30,11 +31,12 @@ std::string FormatScoreWithCommas(uint64_t value) {
 
 std::string ExtractionStatusToString(ExtractionStatus status) {
     switch (status) {
-        case ExtractionStatus::Ok:              return "OK";
-        case ExtractionStatus::SkippedSpike:    return "SKIP_SPIKE";
-        case ExtractionStatus::SkippedUnmapped: return "SKIP_UNMAPPED";
-        case ExtractionStatus::SkippedNoSource: return "SKIP_NO_SOURCE";
-        case ExtractionStatus::Error:           return "ERROR";
+        case ExtractionStatus::Ok:                  return "OK";
+        case ExtractionStatus::SkippedSpike:        return "SKIP_SPIKE";
+        case ExtractionStatus::SkippedUnmapped:     return "SKIP_UNMAPPED";
+        case ExtractionStatus::SkippedNoSource:     return "SKIP_NO_SOURCE";
+        case ExtractionStatus::SkippedCentralNvram: return "SKIP_CENTRAL_NVRAM";
+        case ExtractionStatus::Error:               return "ERROR";
     }
     return "UNKNOWN";
 }
@@ -480,16 +482,16 @@ ExtractionStatus ExtractPinMameNv(
     out_data = {};
     out_data.table_name = table_name;
     out_data.source_type = ScoreSourceType::PinMAME;
-    out_data.rom_name = ToLowerAscii(nv_path.stem().string());
+    out_data.rom_name = ToLowerAscii(PathToUtf8(nv_path.stem()));
 
     std::ifstream ifs(nv_path, std::ios::binary);
     if (!ifs) {
-        detail_out = "Unable to open NVRAM file: " + nv_path.string();
+        detail_out = "Unable to open NVRAM file: " + PathToUtf8(nv_path);
         return ExtractionStatus::Error;
     }
     std::vector<uint8_t> nv((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
     if (nv.size() < 4) {
-        detail_out = "NVRAM file too small (" + std::to_string(nv.size()) + " bytes): " + nv_path.filename().string();
+        detail_out = "NVRAM file too small (" + std::to_string(nv.size()) + " bytes): " + PathToUtf8(nv_path.filename());
         return ExtractionStatus::Error;
     }
 
@@ -630,7 +632,7 @@ ExtractionResult ExtractPinMameFromTableDir(
     const std::string& preferred_rom)
 {
     ExtractionResult result;
-    const std::string table_name = table_dir.filename().string();
+    const std::string table_name = PathToUtf8(table_dir.filename());
     const std::filesystem::path nv_dir = table_dir / "pinmame" / "nvram";
 
     std::error_code ec;
@@ -650,10 +652,10 @@ ExtractionResult ExtractPinMameFromTableDir(
     std::vector<Candidate> candidates;
     for (const auto& entry : std::filesystem::directory_iterator(nv_dir, ec)) {
         if (!entry.is_regular_file(ec)) continue;
-        if (ToLowerAscii(entry.path().extension().string()) != ".nv") continue;
+        if (ToLowerAscii(PathToUtf8(entry.path().extension())) != ".nv") continue;
         Candidate c;
         c.path = entry.path();
-        c.rom = ToLowerAscii(entry.path().stem().string());
+        c.rom = ToLowerAscii(PathToUtf8(entry.path().stem()));
         c.mtime = entry.last_write_time(ec);
         c.has_map = loader.HasMapForRom(c.rom);
         candidates.push_back(std::move(c));
@@ -700,6 +702,91 @@ ExtractionResult ExtractPinMameFromTableDir(
     result.status = best_skip;
     result.source_file = best_src;
     result.detail = best_detail;
+    return result;
+}
+
+std::filesystem::path FindCentralNvramFile(
+    const std::vector<std::filesystem::path>& central_nvram_dirs,
+    const std::string& rom_name)
+{
+    const std::string rom_lower = ToLowerAscii(TrimAscii(rom_name));
+    if (rom_lower.empty()) return {};
+
+    const std::string target_file = rom_lower + ".nv";
+    std::error_code ec;
+    for (const auto& dir : central_nvram_dirs) {
+        if (dir.empty() || !std::filesystem::is_directory(dir, ec)) continue;
+
+        // Direct case-insensitive check (fast path on Windows NTFS)
+        const std::filesystem::path direct = dir / PathFromUtf8(target_file);
+        if (std::filesystem::is_regular_file(direct, ec)) {
+            return direct;
+        }
+
+        // Case-insensitive directory scan fallback
+        const auto dir_opts = std::filesystem::directory_options::skip_permission_denied;
+        for (std::filesystem::directory_iterator it(dir, dir_opts, ec), end; it != end; it.increment(ec)) {
+            if (ec) {
+                ec.clear();
+                continue;
+            }
+            std::error_code f_ec;
+            if (!it->is_regular_file(f_ec) || f_ec) continue;
+            if (ToLowerAscii(PathToUtf8(it->path().filename())) == target_file) {
+                return it->path();
+            }
+        }
+    }
+    return {};
+}
+
+ExtractionResult ExtractPinMameFromCentralDirs(
+    const std::vector<std::filesystem::path>& central_nvram_dirs,
+    const std::string& table_name,
+    const std::string& preferred_rom,
+    const MemmapLoader& loader)
+{
+    ExtractionResult result;
+    std::error_code ec;
+    bool any_existing_dir = false;
+    for (const auto& dir : central_nvram_dirs) {
+        if (!dir.empty() && std::filesystem::is_directory(dir, ec)) {
+            any_existing_dir = true;
+            break;
+        }
+    }
+    if (!any_existing_dir) {
+        result.status = ExtractionStatus::SkippedNoSource;
+        result.detail = "No central PinMAME nvram directory exists";
+        return result;
+    }
+
+    const std::string rom_clean = ToLowerAscii(TrimAscii(preferred_rom));
+    if (rom_clean.empty()) {
+        // Strict rule: never guess an unrelated .nv from a shared central directory.
+        result.status = ExtractionStatus::SkippedCentralNvram;
+        result.detail = "Central NVRAM configured; play table once so its ROM can be identified";
+        return result;
+    }
+
+    const auto nv_path = FindCentralNvramFile(central_nvram_dirs, rom_clean);
+    if (nv_path.empty()) {
+        result.status = ExtractionStatus::SkippedNoSource;
+        result.detail = "Central NVRAM file '" + rom_clean + ".nv' not found";
+        return result;
+    }
+
+    HighScoreData data;
+    std::string detail;
+    const ExtractionStatus st = ExtractPinMameNv(nv_path, loader, table_name, data, detail);
+    result.status = st;
+    result.source_file = nv_path;
+    result.detail = detail;
+    if (st == ExtractionStatus::Ok) {
+        data.is_central_source = true;
+        result.data = std::move(data);
+        result.detail = "central_" + detail;
+    }
     return result;
 }
 

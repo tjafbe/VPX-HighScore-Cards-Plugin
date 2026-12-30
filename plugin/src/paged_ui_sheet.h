@@ -20,6 +20,8 @@ struct PagedUiContext {
     std::atomic<bool> settings_initialized{false};
     // Auto-detected active Frontend layout orientation (false = Portrait/Cabinet, true = Landscape/Desktop/VR)
     std::atomic<bool> is_landscape_layout{false};
+    // True when a central PinMAME NVRAM folder (PinMAMEPath or VPinMAME Registry) is configured
+    std::atomic<bool> central_nvram_detected{false};
 
     // Host-persisted settings backing storage (accessed on API thread and under mutex for worker snapshots)
     mutable std::mutex mutex;
@@ -47,6 +49,7 @@ struct PagedUiContext {
     std::string progress_buf;
     std::string summary_buf;
     std::string highlight_buf;
+    std::string central_nvram_buf;
 
     // Action / change hooks wired by plugin_main.cpp (nullable for unit tests)
     std::function<void()> on_appearance_changed;

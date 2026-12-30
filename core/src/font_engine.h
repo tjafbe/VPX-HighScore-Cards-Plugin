@@ -66,6 +66,7 @@ private:
 
     void* library_ = nullptr; // FT_Library
     void* face_ = nullptr;    // FT_Face
+    std::vector<uint8_t> font_bytes_; // Kept alive for FT_New_Memory_Face lifetime
 };
 
 } // namespace hsc::render

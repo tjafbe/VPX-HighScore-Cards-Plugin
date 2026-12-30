@@ -1,6 +1,7 @@
 #include "hsc/score_extractor.h"
 
 #include "hsc/nvram_extractor.h"
+#include "hsc/path_utf8.h"
 #include "hsc/vpreg_extractor.h"
 
 #include <algorithm>
@@ -12,17 +13,17 @@ namespace hsc {
 ExtractionResult ExtractTableHighScores(
     const std::filesystem::path& table_dir,
     const MemmapLoader& loader,
-    const std::string& preferred_rom)
+    const ExtractionContext& ctx)
 {
-    const std::string table_name = table_dir.filename().string();
+    const std::string table_name = PathToUtf8(table_dir.filename());
 
-    // 1. Primary: PinMAME NVRAM under <TableDir>/pinmame/nvram
-    ExtractionResult nv_res = ExtractPinMameFromTableDir(table_dir, loader, preferred_rom);
+    // 1. Primary: table-local PinMAME NVRAM under <TableDir>\pinmame\nvram
+    ExtractionResult nv_res = ExtractPinMameFromTableDir(table_dir, loader, ctx.preferred_rom);
     if (nv_res.Ok()) {
         return nv_res;
     }
 
-    // 2. Fallback: <TableDir>\user\VPReg.ini
+    // 2. Table-local fallback: <TableDir>\user\VPReg.ini
     const std::filesystem::path vpreg_path = table_dir / "user" / "VPReg.ini";
     std::error_code ec;
     if (std::filesystem::is_regular_file(vpreg_path, ec)) {
@@ -37,17 +38,67 @@ ExtractionResult ExtractTableHighScores(
             res.detail = vp_detail;
             return res;
         }
-        // If there was no .nv at all, surface the VPReg status/detail
+        // If there was no local .nv at all, surface the local VPReg status/detail unless a central source succeeds
         if (nv_res.status == ExtractionStatus::SkippedNoSource) {
+            nv_res.status = vp_st;
+            nv_res.source_file = vpreg_path;
+            nv_res.detail = vp_detail;
+        }
+    }
+
+    // If a table-local NVRAM existed and was explicitly classified (Spike/Unmapped/Error), do not override it.
+    if (nv_res.status != ExtractionStatus::SkippedNoSource) {
+        return nv_res;
+    }
+
+    // 3. Central PinMAME NVRAM fallback (strictly exact <preferred_rom>.nv only)
+    ExtractionResult central_nv;
+    bool tried_central_nv = false;
+    if (!ctx.central_nvram_dirs.empty()) {
+        tried_central_nv = true;
+        central_nv = ExtractPinMameFromCentralDirs(ctx.central_nvram_dirs, table_name, ctx.preferred_rom, loader);
+        if (central_nv.Ok() ||
+            central_nv.status == ExtractionStatus::SkippedSpike ||
+            central_nv.status == ExtractionStatus::SkippedUnmapped ||
+            central_nv.status == ExtractionStatus::Error) {
+            return central_nv;
+        }
+    }
+
+    // 4. Central / AppOnly VPReg.ini fallback (strictly restricted to preferred_vpreg_section only)
+    if (!ctx.central_vpreg_path.empty() && !ctx.preferred_vpreg_section.empty() &&
+        std::filesystem::is_regular_file(ctx.central_vpreg_path, ec)) {
+        HighScoreData vp_data;
+        std::string vp_detail;
+        const ExtractionStatus vp_st = ExtractVPRegIni(
+            ctx.central_vpreg_path, table_name, vp_data, vp_detail, ctx.preferred_vpreg_section);
+        if (vp_st == ExtractionStatus::Ok) {
+            vp_data.is_central_source = true;
             ExtractionResult res;
-            res.status = vp_st;
-            res.source_file = vpreg_path;
-            res.detail = vp_detail;
+            res.status = ExtractionStatus::Ok;
+            res.data = std::move(vp_data);
+            res.source_file = ctx.central_vpreg_path;
+            res.detail = "central_" + vp_detail;
             return res;
         }
     }
 
+    // Surface SkippedCentralNvram when central NVRAM is configured and no ROM is known yet
+    if (tried_central_nv && central_nv.status == ExtractionStatus::SkippedCentralNvram) {
+        return central_nv;
+    }
+
     return nv_res;
+}
+
+ExtractionResult ExtractTableHighScores(
+    const std::filesystem::path& table_dir,
+    const MemmapLoader& loader,
+    const std::string& preferred_rom)
+{
+    ExtractionContext ctx;
+    ctx.preferred_rom = preferred_rom;
+    return ExtractTableHighScores(table_dir, loader, ctx);
 }
 
 std::filesystem::path FindDefaultMemmapsDir(const std::filesystem::path& vpx_root) {
@@ -67,7 +118,7 @@ std::filesystem::path FindDefaultMemmapsDir(const std::filesystem::path& vpx_roo
 
     for (const auto& entry : std::filesystem::directory_iterator(vpx_root, ec)) {
         if (!entry.is_directory(ec)) continue;
-        const std::string name = entry.path().filename().string();
+        const std::string name = PathToUtf8(entry.path().filename());
         std::smatch m;
         if (!std::regex_search(name, m, pat)) continue;
 

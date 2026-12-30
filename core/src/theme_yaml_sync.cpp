@@ -1,5 +1,6 @@
 #include "hsc/theme_yaml_sync.h"
 #include "hsc/atomic_io.h"
+#include "hsc/path_utf8.h"
 
 #include <algorithm>
 #include <cctype>
@@ -235,7 +236,7 @@ bool ReadVpxIniFrontendTheme(
 
     std::ifstream ifs(vpinballx_ini);
     if (!ifs) {
-        error_out = "Unable to open VPinballX.ini: " + vpinballx_ini.string();
+        error_out = "Unable to open VPinballX.ini: " + PathToUtf8(vpinballx_ini);
         return false;
     }
 
@@ -259,7 +260,7 @@ bool ReadVpxIniFrontendTheme(
         if (key == "theme") {
             out_info.active_theme = val;
         } else if (key == "lasttable" && !val.empty()) {
-            out_info.last_table = std::filesystem::path(val);
+            out_info.last_table = PathFromUtf8OrNative(val);
         } else if ((key == "themefolders" || key == "tablefolders") && !val.empty()) {
             auto& dst = (key == "themefolders") ? out_info.theme_folders : out_info.table_folders;
             // VPX separates multiple folder entries with ';' (or '|')
@@ -267,14 +268,14 @@ bool ReadVpxIniFrontendTheme(
             for (char ch : val) {
                 if (ch == ';' || ch == '|') {
                     const std::string p = Trim(cur);
-                    if (!p.empty()) dst.emplace_back(p);
+                    if (!p.empty()) dst.push_back(PathFromUtf8OrNative(p));
                     cur.clear();
                 } else {
                     cur.push_back(ch);
                 }
             }
             const std::string p = Trim(cur);
-            if (!p.empty()) dst.emplace_back(p);
+            if (!p.empty()) dst.push_back(PathFromUtf8OrNative(p));
         }
     }
 
@@ -291,7 +292,7 @@ bool ReadVpxIniPlayerDisplayInfo(
 
     std::ifstream ifs(vpinballx_ini);
     if (!ifs) {
-        error_out = "Unable to open VPinballX.ini: " + vpinballx_ini.string();
+        error_out = "Unable to open VPinballX.ini: " + PathToUtf8(vpinballx_ini);
         return false;
     }
 
@@ -369,13 +370,13 @@ std::vector<DiscoveredThemeLayout> DiscoverThemeLayouts(const std::filesystem::p
     for (const auto& entry : std::filesystem::directory_iterator(theme_dir, ec)) {
         if (!entry.is_regular_file(ec)) continue;
         const auto& path = entry.path();
-        if (ToLowerAscii(path.extension().string()) != ".yaml") continue;
+        if (ToLowerAscii(PathToUtf8(path.extension())) != ".yaml") continue;
 
-        const std::string stem_lower = ToLowerAscii(path.stem().string());
+        const std::string stem_lower = ToLowerAscii(PathToUtf8(path.stem()));
         if (stem_lower == "layout") {
             DiscoveredThemeLayout fb;
             fb.path = path;
-            fb.filename = path.filename().string();
+            fb.filename = PathToUtf8(path.filename());
             fb.aspect = -1.0f;
             fb.is_fallback = true;
             fb.is_portrait = true;
@@ -387,7 +388,7 @@ std::vector<DiscoveredThemeLayout> DiscoverThemeLayouts(const std::filesystem::p
         if (ParseLayoutAspectSuffix(stem_lower, ar)) {
             DiscoveredThemeLayout item;
             item.path = path;
-            item.filename = path.filename().string();
+            item.filename = PathToUtf8(path.filename());
             item.aspect = ar;
             item.is_fallback = false;
             item.is_portrait = (ar < 1.0f);
@@ -456,7 +457,7 @@ bool ReadTableEnableForTableOverride(const std::filesystem::path& table_dir) {
     std::vector<std::filesystem::path> ini_candidates;
     for (const auto& entry : std::filesystem::directory_iterator(table_dir, ec)) {
         if (!entry.is_regular_file(ec)) continue;
-        const std::string ext = ToLowerAscii(entry.path().extension().string());
+        const std::string ext = ToLowerAscii(PathToUtf8(entry.path().extension()));
         if (ext == ".vpx") {
             auto matching_ini = entry.path();
             matching_ini.replace_extension(".ini");
@@ -652,7 +653,7 @@ bool SyncActiveCustomThemeYaml(
 
     const auto layouts = DiscoverThemeLayouts(active_theme_dir);
     if (layouts.empty()) {
-        status_message = "Theme sync skipped: no layout-*.yaml or layout.yaml found in " + active_theme_dir.string();
+        status_message = "Theme sync skipped: no layout-*.yaml or layout.yaml found in " + PathToUtf8(active_theme_dir);
         return false;
     }
 
@@ -708,7 +709,7 @@ bool SyncActiveCustomThemeYaml(
         ++targeted_count;
         std::ifstream ifs(layout.path, std::ios::binary);
         if (!ifs) {
-            status_message = "Failed to read theme YAML: " + layout.path.string();
+            status_message = "Failed to read theme YAML: " + PathToUtf8(layout.path);
             return false;
         }
         std::string content((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
@@ -720,7 +721,7 @@ bool SyncActiveCustomThemeYaml(
 
         if (updated != content) {
             if (!WriteStringAtomic(layout.path, updated, err)) {
-                status_message = "Failed to write theme YAML '" + layout.path.string() + "': " + err;
+                status_message = "Failed to write theme YAML '" + PathToUtf8(layout.path) + "': " + err;
                 return false;
             }
             ++updated_count;

@@ -2,9 +2,11 @@
 #include "hsc/atomic_io.h"
 #include "hsc/batch_generator.h"
 #include "hsc/card_renderer.h"
+#include "hsc/central_paths.h"
 #include "hsc/content_hash.h"
 #include "hsc/memmap_loader.h"
 #include "hsc/nvram_extractor.h"
+#include "hsc/path_utf8.h"
 #include "hsc/score_extractor.h"
 #include "hsc/state_cache.h"
 #include "hsc/theme_yaml_sync.h"
@@ -1140,6 +1142,342 @@ void TestRepeatTemplateAndModeFormatting() {
     std::filesystem::remove_all(tmp, ec);
 }
 
+void TestUnicodePathsAndFontMemoryLoad() {
+    // Non-ASCII characters spanning Windows-1252 symbols (TM, smart quote), Latin accents, CJK, and Cyrillic
+    const std::filesystem::path tmp =
+        std::filesystem::temp_directory_path() /
+        hsc::PathFromUtf8("hsc_unit_unicode_Caf\xC3\xA9\xE2\x84\xA2_\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E_\xD0\x9A\xD0\xB8\xD1\x80");
+    std::error_code ec;
+    std::filesystem::remove_all(tmp, ec);
+
+    // 1. Copy bundled fonts under the Unicode path and render HUD + DMD cards (tests FT_New_Memory_Face)
+    const auto real_assets = hsc::FindDefaultAssetsDir();
+    const auto uni_assets = tmp / hsc::PathFromUtf8("AppData_\xD0\x9F\xD0\xBE\xD0\xBB\xD1\x8C\xD0\xB7");
+    std::filesystem::create_directories(uni_assets / "fonts", ec);
+    std::filesystem::copy_file(
+        real_assets / "fonts" / "Inter-Bold.ttf",
+        uni_assets / "fonts" / "Inter-Bold.ttf",
+        std::filesystem::copy_options::overwrite_existing, ec);
+    std::filesystem::copy_file(
+        real_assets / "fonts" / "Inter-SemiBold.ttf",
+        uni_assets / "fonts" / "Inter-SemiBold.ttf",
+        std::filesystem::copy_options::overwrite_existing, ec);
+    std::filesystem::copy_file(
+        real_assets / "fonts" / "Silkscreen-Regular.ttf",
+        uni_assets / "fonts" / "Silkscreen-Regular.ttf",
+        std::filesystem::copy_options::overwrite_existing, ec);
+
+    const auto uni_table = tmp / hsc::PathFromUtf8("Tables_\xC3\xA9") /
+                           hsc::PathFromUtf8("Pinball\xE2\x84\xA2 \xE2\x80\x99" "95 \xE6\x97\xA5\xE6\x9C\xAC");
+    WriteText(uni_table / "Pinball.vpx", "dummy");
+    WriteText(uni_table / "user" / "VPReg.ini", "[UniTest]\r\nHighScore1=987654\r\nHighScore1Name=UNI\r\n");
+
+    hsc::MemmapLoader loader;
+    hsc::StateCache cache;
+    cache.SetPath(tmp / "state_cache.json");
+    hsc::RenderSettings cfg;
+    cfg.style = hsc::CardStyle::FloatingHUD;
+
+    const auto res_hud = hsc::GenerateTableCard(uni_table, loader, uni_assets, cfg, &cache);
+    CHECK(res_hud.outcome == hsc::TableGenOutcome::Generated &&
+          std::filesystem::is_regular_file(res_hud.output_path, ec),
+          "Unicode path font loading (FT_New_Memory_Face) and HUD card generation succeed without throwing");
+
+    cfg.style = hsc::CardStyle::TranslucentDMD;
+    const auto res_dmd = hsc::GenerateTableCard(uni_table, loader, uni_assets, cfg, &cache);
+    CHECK(res_dmd.outcome == hsc::TableGenOutcome::Generated,
+          "Unicode path DMD card generation succeeds without throwing");
+
+    // 2. VPinballX.ini UTF-8 TableFolders / ThemeFolders / LastTable decoding
+    const auto uni_themes = tmp / hsc::PathFromUtf8("Themes_\xE6\x97\xA5\xE6\x9C\xAC");
+    std::filesystem::create_directories(uni_themes, ec);
+    const auto ini_path = tmp / "VPinballX.ini";
+    WriteText(ini_path,
+        "[Frontend]\r\n"
+        "Theme = base-highscores\r\n"
+        "ThemeFolders = " + hsc::PathToUtf8(uni_themes) + "\r\n"
+        "TableFolders = " + hsc::PathToUtf8(tmp / hsc::PathFromUtf8("Tables_\xC3\xA9")) + "\r\n"
+        "LastTable = " + hsc::PathToUtf8(uni_table / "Pinball.vpx") + "\r\n");
+
+    hsc::FrontendThemeInfo finfo;
+    std::string err;
+    CHECK(hsc::ReadVpxIniFrontendTheme(ini_path, finfo, err) &&
+          finfo.theme_folders.size() == 1 && std::filesystem::is_directory(finfo.theme_folders[0], ec) &&
+          finfo.table_folders.size() == 1 && std::filesystem::is_directory(finfo.table_folders[0], ec) &&
+          std::filesystem::is_regular_file(finfo.last_table, ec),
+          "ReadVpxIniFrontendTheme decodes UTF-8 Unicode paths cleanly");
+
+    std::filesystem::remove_all(tmp, ec);
+}
+
+void TestRecursiveTableFoldersAndFlatGuard() {
+    const auto tmp = std::filesystem::temp_directory_path() / "hsc_unit_test_recursive_flat";
+    std::error_code ec;
+    std::filesystem::remove_all(tmp, ec);
+
+    const auto root = tmp / "Tables";
+    const auto t_williams = root / "Williams" / "Attack from Mars";
+    const auto t_originals = root / "Originals" / "SciFi" / "Space Cadet";
+    const auto flat_dir = root / "LegacyFlat";
+    const auto nested_in_flat = flat_dir / "NestedTable";
+
+    WriteText(t_williams / "AFM.vpx", "dummy");
+    WriteText(t_williams / "user" / "VPReg.ini", "[AFM]\r\nHighScore1=100000\r\nHighScore1Name=AAA\r\n");
+    // Asset dirs that must never be treated as table folders
+    std::filesystem::create_directories(t_williams / "medias", ec);
+    std::filesystem::create_directories(t_williams / "pinmame" / "nvram", ec);
+    std::filesystem::create_directories(root / ".hidden_dir", ec);
+
+    WriteText(t_originals / "SpaceCadet.vpx", "dummy");
+    WriteText(t_originals / "user" / "VPReg.ini", "[SC]\r\nHighScore1=200000\r\nHighScore1Name=BBB\r\n");
+
+    // Flat multi-.vpx folder (>1 .vpx directly in folder)
+    WriteText(flat_dir / "TableA.vpx", "dummy");
+    WriteText(flat_dir / "TableB.vpx", "dummy");
+    WriteText(flat_dir / "user" / "VPReg.ini", "[A]\r\nHighScore1=300000\r\nHighScore1Name=CCC\r\n");
+
+    // Self-contained subfolder inside a flat folder should still be found
+    WriteText(nested_in_flat / "Nested.vpx", "dummy");
+    WriteText(nested_in_flat / "user" / "VPReg.ini", "[N]\r\nHighScore1=400000\r\nHighScore1Name=DDD\r\n");
+
+    CHECK(hsc::IsFlatMultiTableFolder(flat_dir) && !hsc::IsFlatMultiTableFolder(t_williams),
+          "IsFlatMultiTableFolder distinguishes flat multi-.vpx directories from single-table folders");
+
+    size_t skipped_flat = 0;
+    const auto found = hsc::EnumerateTableFolders({ root }, &skipped_flat);
+    CHECK(found.size() == 3 && skipped_flat == 1,
+          "EnumerateTableFolders discovers nested tables recursively and skips flat multi-.vpx folder");
+
+    // Verify GenerateTableCard safely skips a flat multi-.vpx folder without writing colliding APNG
+    hsc::MemmapLoader loader;
+    hsc::StateCache cache;
+    hsc::RenderSettings cfg;
+    const auto flat_res = hsc::GenerateTableCard(flat_dir, loader, hsc::FindDefaultAssetsDir(), cfg, &cache);
+    CHECK(flat_res.outcome == hsc::TableGenOutcome::SkippedFlatFolder &&
+          !std::filesystem::exists(hsc::GetHighScoreApngPath(flat_dir), ec),
+          "GenerateTableCard guards flat multi-.vpx folder and writes no colliding APNG");
+
+    std::filesystem::remove_all(tmp, ec);
+}
+
+void TestCentralPathsAndRegistryFallback() {
+    const auto tmp = std::filesystem::temp_directory_path() / "hsc_unit_test_central_paths";
+    std::error_code ec;
+    std::filesystem::remove_all(tmp, ec);
+
+    const auto pref_dir = tmp / "Pref";
+    const auto app_dir = tmp / "App";
+    const auto pm_global = tmp / "CentralPM";
+    const auto pm_table = tmp / "TablePM";
+    const auto reg_nv1 = tmp / "RegNv1";
+    const auto reg_nv2 = tmp / "RegNv2";
+    const auto reg_install = tmp / "RegInstall";
+    const auto reg_romparent = tmp / "RegRomParent";
+    const auto table_dir = tmp / "Tables" / "MyTable";
+
+    std::filesystem::create_directories(pm_global / "nvram", ec);
+    std::filesystem::create_directories(pm_table / "nvram", ec);
+    std::filesystem::create_directories(reg_nv1, ec);
+    std::filesystem::create_directories(reg_nv2, ec);
+    std::filesystem::create_directories(reg_install / "nvram", ec);
+    WriteText(reg_install / "VPinMAME64.dll", "stub");
+    std::filesystem::create_directories(reg_romparent / "roms", ec);
+    std::filesystem::create_directories(reg_romparent / "nvram", ec);
+    WriteText(app_dir / "user" / "VPReg.ini", "[Test]\r\nHighScore1=100\r\n");
+
+    // 1. Global VPinballX.ini [Plugin.PinMAME] PinMAMEPath takes precedence over Registry
+    WriteText(pref_dir / "VPinballX.ini",
+        "[Plugin.PinMAME]\r\nPinMAMEPath = " + hsc::PathToUtf8(pm_global) + "\r\n");
+    hsc::RegistryStringReaderFn mock_reg_nv = [&](hsc::RegistryHive hive, const wchar_t*, const wchar_t* name, int) -> std::wstring {
+        if (hive == hsc::RegistryHive::CurrentUser && name && std::wcscmp(name, L"nvram_directory") == 0) {
+            return reg_nv1.wstring() + L";" + reg_nv2.wstring();
+        }
+        return {};
+    };
+
+    const auto cp_global = hsc::ResolveCentralScorePaths(pref_dir, app_dir, {}, &mock_reg_nv);
+    CHECK(cp_global.nvram_dirs.size() == 1 && cp_global.nvram_dirs[0] == (pm_global / "nvram") &&
+          cp_global.vpreg_path == (app_dir / "user" / "VPReg.ini"),
+          "ResolveCentralScorePaths prefers VPinballX.ini PinMAMEPath over Registry and resolves central VPReg.ini");
+
+    // 2. Per-table .ini [Plugin.PinMAME] PinMAMEPath overrides global VPinballX.ini
+    WriteText(table_dir / "MyTable.vpx", "dummy");
+    WriteText(table_dir / "MyTable.ini",
+        "[Plugin.PinMAME]\r\nPinMAMEPath = " + hsc::PathToUtf8(pm_table) + "\r\n");
+    const auto cp_table = hsc::ResolveCentralScorePaths(pref_dir, app_dir, table_dir, &mock_reg_nv);
+    CHECK(cp_table.nvram_dirs.size() == 1 && cp_table.nvram_dirs[0] == (pm_table / "nvram"),
+          "ResolveCentralScorePaths honors per-table PinMAMEPath override");
+
+    // 3. Empty PinMAMEPath falls back to Windows Registry nvram_directory (semicolon-separated)
+    WriteText(pref_dir / "VPinballX.ini", "[Plugin.PinMAME]\r\nPinMAMEPath = \r\n");
+    const auto cp_reg_nv = hsc::ResolveCentralScorePaths(pref_dir, app_dir, {}, &mock_reg_nv);
+    CHECK(cp_reg_nv.nvram_dirs.size() == 2 &&
+          cp_reg_nv.nvram_dirs[0] == reg_nv1 && cp_reg_nv.nvram_dirs[1] == reg_nv2,
+          "ResolveCentralScorePaths falls back to Registry nvram_directory list");
+
+    // 4. Empty nvram_directory falls back to registered VPinMAME CLSID DLL install folder + \nvram
+    hsc::RegistryStringReaderFn mock_reg_clsid = [&](hsc::RegistryHive hive, const wchar_t*, const wchar_t* name, int view) -> std::wstring {
+        if (hive == hsc::RegistryHive::ClassesRoot && name == nullptr && view == 64) {
+            return (reg_install / "VPinMAME64.dll").wstring();
+        }
+        return {};
+    };
+    const auto cp_reg_clsid = hsc::ResolveCentralScorePaths(pref_dir, app_dir, {}, &mock_reg_clsid);
+    CHECK(cp_reg_clsid.nvram_dirs.size() == 1 && cp_reg_clsid.nvram_dirs[0] == (reg_install / "nvram"),
+          "ResolveCentralScorePaths falls back to VPinMAME CLSID install folder nvram");
+
+    // 5. Empty CLSID falls back to parent of first rompath + \nvram
+    hsc::RegistryStringReaderFn mock_reg_rom = [&](hsc::RegistryHive hive, const wchar_t*, const wchar_t* name, int) -> std::wstring {
+        if (hive == hsc::RegistryHive::CurrentUser && name && std::wcscmp(name, L"rompath") == 0) {
+            return (reg_romparent / "roms").wstring();
+        }
+        return {};
+    };
+    const auto cp_reg_rom = hsc::ResolveCentralScorePaths(pref_dir, app_dir, {}, &mock_reg_rom);
+    CHECK(cp_reg_rom.nvram_dirs.size() == 1 && cp_reg_rom.nvram_dirs[0] == (reg_romparent / "nvram"),
+          "ResolveCentralScorePaths falls back to rompath parent nvram");
+
+    std::filesystem::remove_all(tmp, ec);
+}
+
+void TestCentralNvramAndSharedVPRegAndBatchOption1A() {
+    const auto tmp = std::filesystem::temp_directory_path() / "hsc_unit_test_central_1a";
+    std::error_code ec;
+    std::filesystem::remove_all(tmp, ec);
+
+    // Build minimal synthetic memmaps for two ROMs (rom_a, rom_b)
+    const auto mm_dir = tmp / "memmaps";
+    const auto assets_dir = hsc::FindDefaultAssetsDir();
+    WriteText(mm_dir / "platforms" / "p.json", R"({
+        "endian": "big",
+        "memory_layout": [ { "label": "NVRAM", "address": "0x0000", "size": "0x80", "type": "nvram" } ]
+    })");
+    const std::string rom_map_json = R"({
+        "_metadata": { "platform": "p" },
+        "high_scores": [
+            { "label": "Grand Champion", "short_label": "GC",
+              "initials": { "start": "0x00", "length": 3, "encoding": "ch" },
+              "score": { "start": "0x04", "length": 4, "encoding": "bcd" } }
+        ]
+    })";
+    WriteText(mm_dir / "maps" / "rom_a.json", rom_map_json);
+    WriteText(mm_dir / "maps" / "rom_b.json", rom_map_json);
+    WriteText(mm_dir / "index.json", R"({ "rom_a": "maps/rom_a.json", "rom_b": "maps/rom_b.json" })");
+
+    hsc::MemmapLoader loader;
+    std::string err;
+    CHECK(loader.Initialize(mm_dir, assets_dir, err), "Central test MemmapLoader initializes");
+
+    // Central NVRAM directory with two .nv files
+    const auto central_nv = tmp / "CentralPinMAME" / "nvram";
+    std::vector<uint8_t> nv_a(0x40, 0), nv_b(0x40, 0);
+    nv_a[0] = 'A'; nv_a[1] = 'A'; nv_a[2] = 'A'; nv_a[4] = 0x11; nv_a[5] = 0x00; nv_a[6] = 0x00; nv_a[7] = 0x00;
+    nv_b[0] = 'B'; nv_b[1] = 'B'; nv_b[2] = 'B'; nv_b[4] = 0x22; nv_b[5] = 0x00; nv_b[6] = 0x00; nv_b[7] = 0x00;
+    WriteBytes(central_nv / "rom_a.nv", nv_a);
+    WriteBytes(central_nv / "rom_b.nv", nv_b);
+
+    // Central shared VPReg.ini with 3 tables
+    const auto central_vpreg = tmp / "VPXApp" / "user" / "VPReg.ini";
+    WriteText(central_vpreg,
+        "[OrigOne]\r\nHighScore1=900000\r\nHighScore1Name=ONE\r\n"
+        "[OrigTwo]\r\nHighScore1=500000\r\nHighScore1Name=TWO\r\n"
+        "[OrigThree]\r\nHighScore1=300000\r\nHighScore1Name=THR\r\n");
+
+    // Table library: 3 self-contained tables with NO local pinmame\nvram or local user\VPReg.ini
+    const auto root = tmp / "Tables";
+    const auto t_played_nv = root / "Played Central Table";
+    const auto t_unplayed_nv = root / "Unplayed Central Table";
+    const auto t_orig_shared = root / "Shared VPReg Table";
+    WriteText(t_played_nv / "Played.vpx", "dummy");
+    WriteText(t_unplayed_nv / "Unplayed.vpx", "dummy");
+    WriteText(t_orig_shared / "OrigTwo.vpx", "dummy");
+
+    hsc::CentralScorePaths cpaths;
+    cpaths.nvram_dirs = { central_nv };
+    cpaths.nvram_source_desc = "PinMAMEPath";
+    cpaths.vpreg_path = central_vpreg;
+
+    // 1. Unplayed central NVRAM table with empty preferred_rom MUST return SkippedCentralNvram (never guess!)
+    hsc::ExtractionContext ctx_empty;
+    ctx_empty.central_nvram_dirs = cpaths.nvram_dirs;
+    ctx_empty.central_vpreg_path = cpaths.vpreg_path;
+    const auto r_unplayed = hsc::ExtractTableHighScores(t_unplayed_nv, loader, ctx_empty);
+    CHECK(r_unplayed.status == hsc::ExtractionStatus::SkippedCentralNvram,
+          "Central NVRAM without preferred_rom returns SkippedCentralNvram (never guesses unrelated .nv)");
+
+    // 2. Played central NVRAM table with preferred_rom='rom_b' extracts rom_b strictly and caches rom_name
+    hsc::StateCache cache;
+    cache.SetPath(tmp / "state_cache.json");
+    hsc::RenderSettings cfg;
+    cfg.style = hsc::CardStyle::FloatingHUD;
+
+    hsc::TableGenOptions play_nv_opts;
+    play_nv_opts.preferred_rom = "rom_b";
+    play_nv_opts.central_nvram_dirs = cpaths.nvram_dirs;
+    play_nv_opts.central_vpreg_path = cpaths.vpreg_path;
+    const auto gen_nv = hsc::GenerateTableCard(t_played_nv, loader, assets_dir, cfg, &cache, play_nv_opts);
+    hsc::StateCacheEntry cached_nv;
+    CHECK(gen_nv.outcome == hsc::TableGenOutcome::Generated && gen_nv.rom_name == "rom_b" &&
+          gen_nv.is_central_source && cache.Lookup(t_played_nv, cached_nv) &&
+          cached_nv.rom_name == "rom_b" && cached_nv.is_central_source,
+          "Played central NVRAM table generates from exact rom_b.nv and persists rom_name in StateCache");
+
+    // 3. Shared VPReg.ini diffing (Option 2): snapshot before, mutate OrigTwo, diff -> strictly OrigTwo
+    const auto snap_before = hsc::SnapshotVPRegSections(central_vpreg);
+    // Unmodified first play -> empty diff (strict skip)
+    CHECK(hsc::DiffChangedVPRegSection(snap_before, snap_before).empty(),
+          "Unmodified shared VPReg.ini produces empty diff (strict skip on unmodified first play)");
+
+    WriteText(central_vpreg,
+        "[OrigOne]\r\nHighScore1=900000\r\nHighScore1Name=ONE\r\n"
+        "[OrigTwo]\r\nHighScore1=550000\r\nHighScore1Name=ACE\r\n"
+        "[OrigThree]\r\nHighScore1=300000\r\nHighScore1Name=THR\r\n");
+    const auto snap_after = hsc::SnapshotVPRegSections(central_vpreg);
+    const std::string diffed_sec = hsc::DiffChangedVPRegSection(snap_before, snap_after);
+    CHECK(diffed_sec == "OrigTwo",
+          "DiffChangedVPRegSection isolates the exact modified [OrigTwo] section in shared VPReg.ini");
+
+    hsc::TableGenOptions play_vp_opts;
+    play_vp_opts.preferred_vpreg_section = diffed_sec;
+    play_vp_opts.central_nvram_dirs = cpaths.nvram_dirs;
+    play_vp_opts.central_vpreg_path = cpaths.vpreg_path;
+    const auto gen_vp = hsc::GenerateTableCard(t_orig_shared, loader, assets_dir, cfg, &cache, play_vp_opts);
+    hsc::StateCacheEntry cached_vp;
+    CHECK(gen_vp.outcome == hsc::TableGenOutcome::Generated && gen_vp.vpreg_section == "OrigTwo" &&
+          gen_vp.is_central_source && cache.Lookup(t_orig_shared, cached_vp) &&
+          cached_vp.vpreg_section == "OrigTwo",
+          "Shared VPReg.ini extracts only [OrigTwo] and caches vpreg_section in StateCache");
+
+    // 4. Option 1A: Batch Regenerate All with new global style (TranslucentDMD) replays cached ROM & VPReg
+    //    for previously played tables, while skipping unplayed central-NVRAM table cleanly!
+    cfg.style = hsc::CardStyle::TranslucentDMD;
+    std::atomic<bool> cancel{false};
+    const auto batch_sum = hsc::RunLibraryBatch(
+        { root }, loader, assets_dir, cfg, &cache, hsc::BatchMode::RegenerateAll, cancel, {}, &cpaths);
+    CHECK(batch_sum.total == 3 && batch_sum.generated == 2 &&
+          batch_sum.skipped_central_nvram == 1 && batch_sum.errors == 0,
+          "Option 1A Batch Regenerate All rebuilds cached central-NVRAM/VPReg tables and skips unplayed central table");
+
+    // 5. PagedUI Frontend menu displays central NVRAM notice iff central_nvram_detected is true
+    hsc_plugin::PagedUiContext ui_ctx;
+    ui_ctx.in_game.store(false);
+    ui_ctx.central_nvram_detected.store(false);
+    const PagedUISheetDef sheet = hsc_plugin::MakeHighScoreCardsSheetDef(&ui_ctx);
+    auto has_central_notice = [&]() {
+        std::vector<PagedUIItemDef> items(sheet.GetItemCount(&ui_ctx, "root"));
+        sheet.GetItems(&ui_ctx, "root", items.data());
+        for (const auto& it : items) {
+            if (it.id && std::strcmp(it.id, "info_central_nvram") == 0) return true;
+        }
+        return false;
+    };
+    CHECK(!has_central_notice(), "Frontend PagedUI hides central NVRAM notice when self-contained");
+    ui_ctx.central_nvram_detected.store(true);
+    CHECK(has_central_notice(), "Frontend PagedUI displays central NVRAM notice when central NVRAM is configured");
+
+    std::filesystem::remove_all(tmp, ec);
+}
+
 } // namespace
 
 int main() {
@@ -1153,6 +1491,10 @@ int main() {
     TestEnableForTableAndBatchGenerator();
     TestPagedUiMenuLayout();
     TestRepeatTemplateAndModeFormatting();
+    TestUnicodePathsAndFontMemoryLoad();
+    TestRecursiveTableFoldersAndFlatGuard();
+    TestCentralPathsAndRegistryFallback();
+    TestCentralNvramAndSharedVPRegAndBatchOption1A();
 
     if (g_failures > 0) {
         std::cerr << "\nTOTAL FAILURES: " << g_failures << "\n";

@@ -33,4 +33,19 @@ ExtractionResult ExtractPinMameFromTableDir(
     const MemmapLoader& loader,
     const std::string& preferred_rom = "");
 
+// Extracts strictly `<preferred_rom>.nv` (case-insensitive) from one or more central PinMAME
+// NVRAM directories. Never guesses another ROM when `preferred_rom` is empty: returns
+// ExtractionStatus::SkippedCentralNvram when central directories exist and no ROM is known.
+ExtractionResult ExtractPinMameFromCentralDirs(
+    const std::vector<std::filesystem::path>& central_nvram_dirs,
+    const std::string& table_name,
+    const std::string& preferred_rom,
+    const MemmapLoader& loader);
+
+// Resolves the exact `<rom_name>.nv` file path (case-insensitive) inside `central_nvram_dirs`,
+// or returns an empty path if not found.
+std::filesystem::path FindCentralNvramFile(
+    const std::vector<std::filesystem::path>& central_nvram_dirs,
+    const std::string& rom_name);
+
 } // namespace hsc

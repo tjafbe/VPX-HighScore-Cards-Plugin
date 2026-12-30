@@ -527,6 +527,12 @@ std::vector<PagedUIItemDef> BuildPageItems(PagedUiContext* c, const char* page_i
         AppendGlobalLayoutItems(c, items);
 
         items.push_back(MakeHeader("hdr_actions", "Library Actions"));
+        if (c->central_nvram_detected.load()) {
+            c->central_nvram_buf =
+                "Central PinMAME NVRAM detected: unplayed tables cannot be batch-discovered and will generate cards automatically after you play them once. "
+                "Batch actions cover self-contained tables and previously played central-NVRAM tables.";
+            items.push_back(MakeInfo("info_central_nvram", c->central_nvram_buf.c_str()));
+        }
         if (batch_running) {
             c->progress_buf = progress_text.empty() ? "Batch generation in progress..." : progress_text;
             items.push_back(MakeInfo("info_batch_progress", c->progress_buf.c_str()));

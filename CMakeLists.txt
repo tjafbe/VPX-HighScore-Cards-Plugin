@@ -68,6 +68,7 @@ add_library(highscorecards_core STATIC
     core/src/apng_encoder.cpp
     core/src/theme_yaml_sync.cpp
     core/src/memmap_loader.cpp
+    core/src/central_paths.cpp
     core/src/nvram_extractor.cpp
     core/src/vpreg_extractor.cpp
     core/src/score_extractor.cpp

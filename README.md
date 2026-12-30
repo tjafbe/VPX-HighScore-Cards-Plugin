@@ -20,13 +20,13 @@ Recorded directly in the VPX 10.9 Frontend cycling through *Skateball*, *Sorcere
 
 ## What It Does
 
-- **Automatic high score cards:** Reads high scores and mode champions from PinMAME tables (`.nv` files) and original/scripted tables (`VPReg.ini`), and saves a `(HighScores)` animation inside each table's `medias` folder.
+- **Automatic high score cards:** Reads high scores and mode champions from PinMAME tables (`.nv` files — both table-local and centrally stored) and original/scripted tables (`VPReg.ini`), and saves a `(HighScores)` animation inside each table's `medias` folder.
 - **Two visual styles:** Switch anytime between **Floating HUD** (modern translucent look) and **Translucent DMD** (classic glowing orange dot-matrix display).
 - **Flexible per-table or global settings:** Adjust background transparency, highlight your own 3-letter initials (e.g. `ACE`), or hide/style individual tables differently from the rest of your collection.
 - **Separate Cabinet & Desktop/VR layouts:** Position and size settings for Portrait cabinets and Landscape (Desktop/VR) screens are stored independently, so adjusting one will not mess up the other.
 - **Nothing extra to install:** Everything is self-contained — no Python, .NET, or extra runtimes needed.
 
-*Note: Stern Spike 1/2 tables (VPMU `.nv` files) and centrally stored/shared NVRAM or `VPReg.ini` folders are not supported yet.*
+*Note: Stern Spike 1/2 tables (VPMU `.nv` files) and legacy flat `Tables\` folders (multiple `.vpx` files directly in one shared folder) are not supported yet.*
 
 ---
 
@@ -34,8 +34,11 @@ Recorded directly in the VPX 10.9 Frontend cycling through *Skateball*, *Sorcere
 
 ### Requirements
 
-- **Visual Pinball X 10.9** (`VPinballX_BGFX64.exe`, Windows 64-bit) using the built-in Frontend
-- **Self-contained VPX 10.9 table folders** — one folder per table, with `pinmame\nvram\` and/or `user\VPReg.ini` stored inside each table folder. *(Legacy flat `Tables\` folders and centrally stored/shared `nvram\` or `VPReg.ini` directories are not supported yet.)*
+- **Visual Pinball X 10.9** (`VPinballX_BGFX64.exe`, Windows 64-bit, tested on build **`10.9.0-7482+`** with `PagedUIPluginAPI` support) using the built-in Frontend
+- **One folder per table** (may be organized in nested category/manufacturer subfolders under `Frontend.TableFolders`, e.g. `Tables\Williams\Attack from Mars\`).
+  - **Self-contained score files** (`pinmame\nvram\` and/or `user\VPReg.ini` inside each table folder) work with both automatic updates and full batch generation.
+  - **Centrally stored PinMAME NVRAM & shared `VPReg.ini`** (configured via `[Plugin.PinMAME]` `PinMAMEPath`, legacy Visual PinMAME Windows Registry `nvram_directory`, or `<VPX>\user\VPReg.ini`) are supported automatically when you play a table! Because a shared folder holds many tables' files together, **unplayed tables cannot be batch-discovered** — play each table once to generate its card, and future **Batch Regenerate All** runs will automatically rebuild previously played tables when you change global style/opacity/initials.
+  - *Legacy flat `Tables\` folders (multiple `.vpx` files in a single directory sharing one `medias\` folder) are automatically skipped to prevent media bleed-through across sibling tables in the VPX 10.9 Frontend.*
 
 ### Step 1 — Download and Extract
 
@@ -137,8 +140,8 @@ Use this for global defaults, card placement, and bulk generation:
 - **Highlight Initials:** Optional. Enter your 3-letter initials (for example `ACE`, or `ACE,BOB` for multiple players) to highlight your scores on the card. Leave blank to disable.
 - **Card Center X / Card Center Y / Card Scale:** Move and resize the card on screen. Changes only affect the orientation you are currently using (Portrait vs. Landscape) and take effect after restarting the Frontend or exiting a table.
 - **Show in Attract Mode:** Choose whether cards stay visible during Frontend Attract / Jukebox mode.
-- **Regenerate Missing Only:** Generates cards only for tables that do not have one yet (great after adding new tables).
-- **Batch Regenerate All:** Rebuilds every card across your library (use this after changing your global style, opacity, or highlighted initials).
+- **Regenerate Missing Only:** Generates cards only for tables that do not have one yet (great after adding new tables). *Tables using centrally stored NVRAM that have never been played yet are skipped and generate automatically after you play them once.*
+- **Batch Regenerate All:** Rebuilds every card across your library (use this after changing your global style, opacity, or highlighted initials). *Rebuilds self-contained tables and any previously played central-NVRAM tables.*
 
 ### In-Game Menu (`F12 → Plugins → HighScore Cards`)
 
@@ -155,6 +158,7 @@ Press **F12** while playing a table to customize just that table (remember to sa
 - **Cards were generated, but aren't showing up yet:** Restart the VPX Frontend (or start and exit any table) so VPX reloads its media list.
 - **Position / Scale sliders didn't move the card:** Check that you selected `base-highscores` (or another custom theme stored inside your `ThemeFolders` folder) rather than VPX's built-in `base` theme, and restart the Frontend after moving a slider.
 - **A specific ROM isn't showing high scores:** VPX 10.9 ships a built-in PinMAME memory map database that this plugin uses automatically. If a clone ROM or older table isn't mapped yet, you can add an alias in `rom_aliases.json` or drop a custom JSON map into `custom_maps\` — see [assets/custom_maps/README.md](assets/custom_maps/README.md).
+- **Tables skipped during Batch Generation with a central NVRAM folder:** When using centrally stored PinMAME NVRAM (`PinMAMEPath` or legacy VPinMAME Registry `nvram_directory`), the plugin cannot map unplayed tables to a `.nv` file until PinMAME reports the ROM during gameplay. Play each table once and its card generates automatically on exit (and will also rebuild in future **Batch Regenerate All** runs).
 - **Checking logs:** If something looks wrong, check `%APPDATA%\VPinballX\10.9\plugins\HighScoreCards\highscorecards.log` and `%APPDATA%\VPinballX\10.9\vpinball.log`.
 
 ---
