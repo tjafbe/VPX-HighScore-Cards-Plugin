@@ -107,7 +107,7 @@ New-Item -ItemType Directory -Force -Path $cliStage | Out-Null
 Copy-Item -LiteralPath $cliPath -Destination (Join-Path $cliStage 'highscorecards-cli.exe') -Force
 
 # 3d. Top-level documentation & license files
-foreach ($doc in @('README.md', 'INSTALL.md', 'LICENSE', 'THIRD_PARTY_LICENSES.md')) {
+foreach ($doc in @('README.md', 'LICENSE', 'THIRD_PARTY_LICENSES.md')) {
     $srcDoc = Join-Path $repoRoot $doc
     if (-not (Test-Path -LiteralPath $srcDoc)) {
         throw "Required release doc missing: $srcDoc"

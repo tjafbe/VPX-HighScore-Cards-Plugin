@@ -1,66 +1,208 @@
 # VPX HighScore Cards
 
-Native C++20 plugin and standalone CLI for **Visual Pinball X 10.9** (`VPinballX_BGFX64.exe`, Windows x64) that extracts high scores and mode champions from PinMAME NVRAM (`.nv`) and `VPReg.ini` files and renders translucent animated `.apng` overlay cards directly inside the VPX 10.9 built-in frontend.
+A plugin for **Visual Pinball X 10.9** (Windows 64-bit) that reads your table high scores and displays them as an animated overlay card right on the VPX Frontend while you browse your tables.
 
-> **Current Release:** `v0.9.0-beta.1` — Feature-complete public beta tested on VPX 10.9 (`VPinballX_BGFX64.exe`). Feedback, bug reports, and custom ROM map contributions are very welcome!
+It updates a table's card automatically whenever you finish a game, works on Portrait cabinets, Desktop monitors, and VR, and only reads your score files — it never edits your ROMs, NVRAM, or existing table media.
 
-## Live Frontend Previews
+> **Beta notice (`v0.9.0-beta.1`):** This is an early public beta for VPX 10.9 (`VPinballX_BGFX64.exe`). Bug reports, feedback, and custom ROM maps are very welcome!
 
-Real VPX 10.9 Frontend captures cycling through *Skateball* (`TranslucentDMD`, HSTD-only), *Sorcerer* (`FloatingHUD`, HSTD-only), *Space Station* (`TranslucentDMD`, 4-rank), and *Spider-Man Classic* (`FloatingHUD`, Grand Champion + 2-page Mode Champions):
+---
 
-| Cabinet Portrait (`9:16`) | Desktop & VR Landscape (`16:9` / `21:9`) |
+## Previews
+
+Recorded directly in the VPX 10.9 Frontend cycling through *Skateball*, *Sorcerer*, *Space Station*, and *Spider-Man Classic* (showing both the **Floating HUD** and **Translucent DMD** styles, plus 2-page Mode Champions):
+
+| Cabinet (Portrait `9:16`) | Desktop & VR (Landscape `16:9` / `21:9`) |
 | :---: | :---: |
 | <img src="docs/concepts/demo_cabinet.webp" alt="Cabinet Portrait Frontend Demo" width="270" /> | <img src="docs/concepts/demo_desktop_vr.webp" alt="Desktop and VR Landscape Frontend Demo" width="600" /> |
 
-## Highlights
+---
 
-- **Zero Runtime Dependencies:** Pure C++20 static core (`highscorecards_core`) linked into `plugin-highscorecards64.dll` and `highscorecards-cli.exe` (`KERNEL32.dll` only — no Python, .NET, or VC++ redistributable required).
-- **Strictly Read-Only Score Extraction:** Reads VPX 10.9's bundled `plugins\pinmame\memmaps\` plus extensible `rom_aliases.json` and `custom_maps\*.json` supplements, with `user\VPReg.ini` fallback and clean skipping of Stern Spike 1/2 (`S1ST`/`S1NV`) containers.
-- **Dual Playfield-First Visual Styles (FreeType + Compact APNG):**
-  - `FloatingHUD`: Borderless feathered dark scrim, luminous gold Grand Champion header, crisp tabular sans-serif numerals, and subtle light-sweep shimmer.
-  - `TranslucentDMD`: Smoked-glass gunmetal bezel with 1990s Williams/Bally glowing amber circular LED dot-matrix typography and phosphor bloom.
-  - Automatically renders 2-page crossfading cards for tables with Mode Champions and compact single-score layouts for Early-SS HSTD-only tables.
-- **Zero-Lag Gameplay Exit & Context-Aware F12 Menus:** Persistent `state_cache.json` hash gating skips unchanged tables in `<1 ms`, captures the active PinMAME ROM hint for multi-`.nv` tables, and exposes dedicated native VPX 10.9 `PagedUI` menus:
-  - **Frontend Menu:** Global card defaults, auto-detected independent Portrait/Landscape `PosX`/`PosY` + uniform `Scale` (`10–200%`) theme layout sync, `Regenerate Missing Only`, and `Batch Regenerate All` with live progress & cancel.
-  - **In-Game F12 Menu:** Focused per-table overrides (`EnableForTable` with automatic card removal/regeneration, `Style`, `BackgroundOpacity`, `HighlightInitials`) and `Regenerate This Table Now`.
-- **Upgrade-Safe Deployment:** Installs into `%APPDATA%\VPinballX\10.9\plugins\HighScoreCards\` and syncs fenced `# BEGIN HighScoreCards` blocks in custom user themes without ever modifying VPX's bundled `assets\frontend\` themes.
+## What It Does
 
-## Documentation
+- **Automatic high score cards:** Reads high scores and mode champions from PinMAME tables (`.nv` files) and original/scripted tables (`VPReg.ini`), and saves a `(HighScores)` animation inside each table's `medias` folder.
+- **Two visual styles:** Switch anytime between **Floating HUD** (modern translucent look) and **Translucent DMD** (classic glowing orange dot-matrix display).
+- **Flexible per-table or global settings:** Adjust background transparency, highlight your own 3-letter initials (e.g. `ACE`), or hide/style individual tables differently from the rest of your collection.
+- **Separate Cabinet & Desktop/VR layouts:** Position and size settings for Portrait cabinets and Landscape (Desktop/VR) screens are stored independently, so adjusting one will not mess up the other.
+- **Nothing extra to install:** Everything is self-contained — no Python, .NET, or extra runtimes needed.
 
-- [Installation & F12 User Guide](INSTALL.md)
-- [Design Specification](docs/SPEC.md)
-- [Custom Maps & Aliases Format](assets/custom_maps/README.md)
-- [License (GPL-3.0)](LICENSE)
-- [Third-Party Licenses & Attributions](THIRD_PARTY_LICENSES.md)
+*Note: Stern Spike 1/2 tables (VPMU `.nv` files) and centrally stored/shared NVRAM or `VPReg.ini` folders are not supported yet.*
 
-## Building from Source (Windows x64)
+---
+
+## Installation
+
+### Requirements
+
+- **Visual Pinball X 10.9** (`VPinballX_BGFX64.exe`, Windows 64-bit) using the built-in Frontend
+- **Self-contained VPX 10.9 table folders** — one folder per table, with `pinmame\nvram\` and/or `user\VPReg.ini` stored inside each table folder. *(Legacy flat `Tables\` folders and centrally stored/shared `nvram\` or `VPReg.ini` directories are not supported yet.)*
+
+### Step 1 — Download and Extract
+
+1. Go to the **[Releases](https://github.com/tjafbe/VPX-HighScore-Cards-Plugin/releases)** page and download the latest `HighScoreCards-v...-win64.zip`.
+2. Right-click the downloaded `.zip` file and click **Extract All...**.
+
+Inside the extracted folder, you will find:
+- `plugins\HighScoreCards\` — the plugin folder
+- `themes\base-highscores\` — a ready-to-use copy of VPX's default Frontend theme with High Score Cards already set up
+- `cli\` — an optional command-line tool for power users (you can ignore this for normal use)
+
+### Step 2 — Install the Plugin
+
+1. Open Windows File Explorer, click the address bar at the top, paste this path, and press **Enter**:
+   ```text
+   %APPDATA%\VPinballX\10.9\plugins
+   ```
+   *(If Windows says that folder doesn't exist yet, open `%APPDATA%\VPinballX\10.9` and create a new folder named `plugins`.)*
+2. Copy the **`HighScoreCards`** folder from `plugins\` in the zip into that `plugins` folder.
+
+When finished, you should have:
+```text
+%APPDATA%\VPinballX\10.9\plugins\HighScoreCards\
+├── plugin.cfg
+├── plugin-highscorecards64.dll
+├── rom_aliases.json
+├── custom_maps\
+└── fonts\
+```
+Installing in `%APPDATA%` keeps the plugin safely installed whenever you upgrade to a newer VPX 10.9 build.
+
+### Step 3 — Set Up Your Frontend Theme
+
+VPX needs a media slot in your Frontend theme to know where to draw the high score card. Choose **Option A** (easiest) or **Option B** (if you already use your own custom theme).
+
+#### Option A — Use the Included `base-highscores` Theme (Recommended)
+
+1. Copy the **`base-highscores`** folder from `themes\` in the zip into your VPX custom themes folder (for example `C:\Virtual Pinball X\VPX themes\base-highscores\`).
+   - Make sure `ThemeFolders` under `[Frontend]` in your `VPinballX.ini` points to your custom themes folder (for example `ThemeFolders = C:\Virtual Pinball X\VPX themes`).
+   - *Do not copy it into VPX's built-in `assets\frontend\` folder — the plugin will not edit built-in themes, and VPX updates can overwrite that folder.*
+2. Launch the VPX 10.9 Frontend, open **Frontend Settings**, and select **`base-highscores`** as your theme.
+
+#### Option B — Add High Score Cards to Your Own Custom Theme
+
+If you already have your own custom theme inside your `ThemeFolders` directory, open its layout file in Notepad (`layout-9x16.yaml` for a portrait cabinet, or `layout-21x9.yaml` / `layout-16x9.yaml` for desktop and VR), find the `- type: wheel` section near the bottom, and paste the matching snippet right above it.
+
+**For a Portrait Cabinet (`layout-9x16.yaml`):**
+```yaml
+  # BEGIN HighScoreCards
+  - type: media
+    rect: [0.150, 0.389, 0.700, 0.221]
+    attract: true
+    source: table-type:HighScores
+    fit: contain
+    start-trigger: show
+    stop-trigger: none
+  # END HighScoreCards
+```
+
+**For Desktop or VR (`layout-21x9.yaml` or `layout-16x9.yaml`):**
+```yaml
+  # BEGIN HighScoreCards
+  - type: media
+    rect: [0.384, 0.228, 0.232, 0.304]
+    attract: true
+    source: table-type:HighScores
+    fit: contain
+    start-trigger: show
+    stop-trigger: none
+  # END HighScoreCards
+```
+
+**Tips when editing your own theme:**
+- Make sure the indentation (2 spaces before `- type: media`) matches the other elements in your file.
+- Keep the `# BEGIN HighScoreCards` and `# END HighScoreCards` comment lines intact — that is how the plugin's position and size sliders know which block to update without touching the rest of your theme.
+- You can also skip manual editing if your custom theme is inside `ThemeFolders`: moving any position or scale slider in the plugin menu will automatically add this block for you.
+
+### Step 4 — Enable the Plugin and Generate Your Cards
+
+1. Start the VPX 10.9 Frontend, open the **Plugins** menu, and make sure **HighScore Cards** is turned on.
+2. Open **Plugins → HighScore Cards** and select **Regenerate Missing Only**.
+3. The plugin will scan your table folders and build cards for every supported table (progress is shown on screen, and you can cancel anytime).
+4. Restart the Frontend (or start and exit any table) to see your high score cards appear!
+
+From then on, every time you finish playing a table, its card updates automatically if a score changed.
+
+---
+
+## Adjusting Settings in VPX
+
+The plugin gives you two menus depending on where you open it:
+
+### Frontend Menu (`Plugins → HighScore Cards`)
+
+Use this for global defaults, card placement, and bulk generation:
+
+- **Card Style:** Choose between `FloatingHUD` and `TranslucentDMD`.
+- **Background Opacity:** `0%` (completely transparent behind the text/dots) up to `100%` (solid dark background). Default is `65%`.
+- **Highlight Initials:** Optional. Enter your 3-letter initials (for example `ACE`, or `ACE,BOB` for multiple players) to highlight your scores on the card. Leave blank to disable.
+- **Card Center X / Card Center Y / Card Scale:** Move and resize the card on screen. Changes only affect the orientation you are currently using (Portrait vs. Landscape) and take effect after restarting the Frontend or exiting a table.
+- **Show in Attract Mode:** Choose whether cards stay visible during Frontend Attract / Jukebox mode.
+- **Regenerate Missing Only:** Generates cards only for tables that do not have one yet (great after adding new tables).
+- **Batch Regenerate All:** Rebuilds every card across your library (use this after changing your global style, opacity, or highlighted initials).
+
+### In-Game Menu (`F12 → Plugins → HighScore Cards`)
+
+Press **F12** while playing a table to customize just that table (remember to save as a **Table Override** in VPX):
+
+- **Enable Card For This Table:** Turn **OFF** to skip this table and remove its high score card on exit. Turn back **ON** to bring it back.
+- **Card Style / Background Opacity / Highlight Initials:** Override the look for this table only.
+- **Regenerate This Table Now:** Immediately rebuilds this table's card.
+
+---
+
+## Troubleshooting
+
+- **Cards were generated, but aren't showing up yet:** Restart the VPX Frontend (or start and exit any table) so VPX reloads its media list.
+- **Position / Scale sliders didn't move the card:** Check that you selected `base-highscores` (or another custom theme stored inside your `ThemeFolders` folder) rather than VPX's built-in `base` theme, and restart the Frontend after moving a slider.
+- **A specific ROM isn't showing high scores:** VPX 10.9 ships a built-in PinMAME memory map database that this plugin uses automatically. If a clone ROM or older table isn't mapped yet, you can add an alias in `rom_aliases.json` or drop a custom JSON map into `custom_maps\` — see [assets/custom_maps/README.md](assets/custom_maps/README.md).
+- **Checking logs:** If something looks wrong, check `%APPDATA%\VPinballX\10.9\plugins\HighScoreCards\highscorecards.log` and `%APPDATA%\VPinballX\10.9\vpinball.log`.
+
+---
+
+## Advanced & Developer Info
+
+<details>
+<summary>Standalone Command-Line Tool (CLI)</summary>
+
+The release zip includes `cli\highscorecards-cli.exe` if you prefer running batch jobs from PowerShell without opening VPX:
+
+```powershell
+# Audit your table library without writing any files
+.\highscorecards-cli.exe --library "C:\Virtual Pinball X\Tables" --dry-run
+
+# Generate only missing cards
+.\highscorecards-cli.exe --library "C:\Virtual Pinball X\Tables" --missing-only --style hud --opacity 65
+
+# Force rebuild all cards in DMD style with initials highlighted
+.\highscorecards-cli.exe --library "C:\Virtual Pinball X\Tables" --style dmd --opacity 70 --highlight ACE --force
+
+# Rebuild a single table folder
+.\highscorecards-cli.exe --table "C:\Virtual Pinball X\Tables\Attack from Mars" --style hud --opacity 65 --force
+```
+
+</details>
+
+<details>
+<summary>Building from Source (Windows x64)</summary>
 
 Requires Visual Studio 2022 Build Tools (MSVC x64) and CMake 3.24+:
 
 ```powershell
-# Configure, compile Release x64, and run unit tests
+# Configure, build Release x64, and run unit tests
 .\scripts\build.ps1 -Config Release
 
-# Build, verify KERNEL32-only DLL imports, and create dist\HighScoreCards-v0.9.0-beta.1-win64.zip
+# Build, verify KERNEL32.dll-only imports, and create dist\HighScoreCards-v0.9.0-beta.1-win64.zip
 .\scripts\package_release.ps1
 ```
 
-## Standalone CLI Examples
+Technical documentation:
+- [Design Specification](docs/SPEC.md)
+- [Custom Maps & ROM Aliases Guide](assets/custom_maps/README.md)
 
-```powershell
-# Read-only audit across an entire VPX 10.9 Tables library (writes nothing)
-.\build\Release\highscorecards-cli.exe --library "C:\Virtual Pinball X\Tables" --dry-run
+</details>
 
-# Generate cards only for tables missing a (HighScores) animation
-.\build\Release\highscorecards-cli.exe --library "C:\Virtual Pinball X\Tables" --missing-only
-
-# Render a single table card in TranslucentDMD style with personal initials highlighted
-.\build\Release\highscorecards-cli.exe --table "C:\Virtual Pinball X\Tables\Attack from Mars" --style dmd --opacity 70 --highlight ACE --force
-
-# Render a synthetic 2-page smoke preview card
-.\build\Release\highscorecards-cli.exe --smoke-out ".\preview.apng" --style hud --opacity 65 --two-page
-```
+---
 
 ## License
 
-Licensed under the [GNU General Public License v3.0](LICENSE). See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for all bundled libraries, headers, fonts, and upstream VPX assets.
+Licensed under the [GNU General Public License v3.0](LICENSE). See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for attributions of bundled libraries, fonts, and upstream VPX assets.
