@@ -567,6 +567,33 @@ void TestAtomicWriteAndThemeYamlSync() {
           inserted.find("attract: false") != std::string::npos,
           "Theme YAML sync inserts centered aspect-exact fenced block preserving CRLF");
 
+    // VPX 10.9.0-7546+ ancillary output blocks (Backglass/ScoreView/Topper) must survive block & attract sync verbatim
+    const std::string sample_7546_yaml =
+        "elements:\r\n"
+        "  - type: media\r\n"
+        "    rect: [0.0, 0.0, 1.0, 1.0]\r\n"
+        "    attract: true\r\n"
+        "    source: table-type:Playfield\r\n"
+        "  - type: media\r\n"
+        "    display: Backglass\r\n"
+        "    rect: [0.0, 0.0, 1.0, 1.0]\r\n"
+        "    attract: true\r\n"
+        "    source: table-type:Backglass\r\n"
+        "    fit: stretch\r\n"
+        "  - type: media\r\n"
+        "    display: ScoreView\r\n"
+        "    rect: [0.0, 0.0, 1.0, 1.0]\r\n"
+        "    attract: true\r\n"
+        "    source: table-type:ScoreView\r\n"
+        "    fit: stretch\r\n"
+        "  - type: wheel\r\n";
+    const std::string synced_7546 = hsc::UpdateHighScoreBlockInYamlText(sample_7546_yaml, portrait_p, /*show_in_attract=*/true, 9.0f / 16.0f);
+    const std::string attract_7546 = hsc::UpdateHighScoreAttractInYamlText(synced_7546, /*show_in_attract=*/false, portrait_p, 9.0f / 16.0f);
+    CHECK(attract_7546.find("display: Backglass\r\n    rect: [0.0, 0.0, 1.0, 1.0]\r\n    attract: true\r\n    source: table-type:Backglass\r\n    fit: stretch") != std::string::npos &&
+          attract_7546.find("display: ScoreView\r\n    rect: [0.0, 0.0, 1.0, 1.0]\r\n    attract: true\r\n    source: table-type:ScoreView\r\n    fit: stretch") != std::string::npos &&
+          attract_7546.find("# BEGIN HighScoreCards\r\n  - type: media\r\n    rect: [0.150, 0.389, 0.700, 0.221]\r\n    attract: false") != std::string::npos,
+          "Theme YAML sync preserves VPX 7546+ ancillary display blocks verbatim across rect & attract updates");
+
     // Orientation auto-detection tests
     CHECK(hsc::DetectActiveLayoutOrientation(270.0f, 2560, 1440, 0) == hsc::LayoutOrientation::Portrait &&
           hsc::DetectActiveLayoutOrientation(90.0f, 2560, 1440, 0) == hsc::LayoutOrientation::Portrait &&

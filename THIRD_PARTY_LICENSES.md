@@ -11,7 +11,7 @@
 | **nlohmann/json** | `v3.11.3` | MIT License | https://github.com/nlohmann/json |
 | **zlib** | `v1.3.1` | zlib License | https://github.com/madler/zlib |
 | **FreeType** | `VER-2-13-3` | FreeType License (FTL) / GPLv2 | https://freetype.org |
-| **Visual Pinball X Plugin API Headers** (`MsgPlugin.h`, `VPXPlugin.h`, `LoggingPlugin.h`, `PagedUIPlugin.h`, `PluginStrings.h`, `ControllerPlugin.h`, `MediaPlugin.h`) | `vpinball/vpinball@60138bc76` | Visual Pinball X / GPLv3 (upstream) | https://github.com/vpinball/vpinball |
+| **Visual Pinball X Plugin API Headers** (`MsgPlugin.h`, `VPXPlugin.h`, `LoggingPlugin.h`, `PagedUIPlugin.h`, `PluginStrings.h`, `ControllerPlugin.h`, `MediaPlugin.h`) | `vpinball/vpinball@3c0fa80d6` | Visual Pinball X / GPLv3 (upstream) | https://github.com/vpinball/vpinball |
 
 > **FreeType Notice:** Portions of this software are copyright © 2024 The FreeType Project (www.freetype.org). All rights reserved.
 

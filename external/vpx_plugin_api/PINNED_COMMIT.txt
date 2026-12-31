@@ -1,6 +1,6 @@
 ﻿Repository: https://github.com/vpinball/vpinball
-Pinned Commit: 60138bc76
-Matching Local Build: VPinballX-10.9.0-7482-60138bc76-windows-x64-Release
+Pinned Commit: 3c0fa80d6
+Matching Local Build: VPinballX-10.9.0-7546-3c0fa80d6-windows-x64-Release
 Files:
 - plugins/MsgPlugin.h
 - plugins/VPXPlugin.h

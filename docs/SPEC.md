@@ -70,7 +70,7 @@ Visual references live in `docs\concepts\`:
 ## 3. Frontend Theme Integration & F12 Controls
 
 ### 3.1 Upgrade-Safe Reference Theme (`base-highscores`)
-- Ship a ready-to-use custom copy of VPX 10.9's bundled `base` theme under `<Frontend.ThemeFolders>\base-highscores\` (and included in community release packages):
+- Ship a ready-to-use custom copy of VPX 10.9's bundled `base` theme (matching **`10.9.0-7546+`**, including theme-driven `display: Backglass`, `display: ScoreView`, and `display: Topper` ancillary outputs) under `<Frontend.ThemeFolders>\base-highscores\` (and included in community release packages):
   - `layout-9x16.yaml` (portrait cabinet default)
   - `layout-21x9.yaml` (desktop / landscape / VR default)
   - Copied `overlay-21x9.webm` asset from `base` so the custom theme is completely self-contained.

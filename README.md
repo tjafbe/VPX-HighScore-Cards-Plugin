@@ -4,7 +4,7 @@ A plugin for **Visual Pinball X 10.9** (Windows 64-bit) that reads your table hi
 
 It updates a table's card automatically whenever you finish a game, works on Portrait cabinets, Desktop monitors, and VR, and only reads your score files — it never edits your ROMs, NVRAM, or existing table media.
 
-> **Beta notice (`v0.9.0-beta.3`):** This is an early public beta for VPX 10.9 (`VPinballX_BGFX64.exe`). Bug reports, feedback, and custom ROM maps are very welcome!
+> **Beta notice (`v0.9.0-beta.4`):** This is an early public beta for VPX 10.9 (`VPinballX_BGFX64.exe`, **build `10.9.0-7546+`** for the included `base-highscores` theme). Bug reports, feedback, and custom ROM maps are very welcome!
 
 ---
 
@@ -34,7 +34,9 @@ Recorded directly in the VPX 10.9 Frontend cycling through *Skateball*, *Sorcere
 
 ### Requirements
 
-- **Visual Pinball X 10.9** (`VPinballX_BGFX64.exe`, Windows 64-bit, tested on build **`10.9.0-7482+`** with `PagedUIPluginAPI` support) using the built-in Frontend
+- **Visual Pinball X 10.9** (`VPinballX_BGFX64.exe`, Windows 64-bit) using the built-in Frontend:
+  - **Recommended / required for the included `base-highscores` theme:** build **`10.9.0-7546+`** (VPX switched Frontend Backglass, ScoreView, and Topper displays to theme-driven `display:` elements in `10.9.0-7546`; using the updated `base-highscores` theme on older pre-7546 builds is not supported).
+  - *Still on an older VPX 10.9 beta (e.g. `10.9.0-7482`)?* The plugin DLL itself still works, but instead of copying `themes\base-highscores\`, copy your own VPX build's `assets\frontend\base\` folder into your `ThemeFolders` directory and follow **Option B** below.
 - **One folder per table** (may be organized in nested category/manufacturer subfolders under `Frontend.TableFolders`, e.g. `Tables\Williams\Attack from Mars\`).
   - **Self-contained score files** (`pinmame\nvram\` and/or `user\VPReg.ini` inside each table folder) work with both automatic updates and full batch generation.
   - **Centrally stored PinMAME / VPMU NVRAM & shared `VPReg.ini`** (configured via `[Plugin.PinMAME]` / `[Plugin.VPMU]` `PinMAMEPath`, legacy Visual PinMAME Windows Registry `nvram_directory`, or `<VPX>\user\VPReg.ini`) are supported automatically when you play a table! Because a shared folder holds many tables' files together, **unplayed tables cannot be batch-discovered** — play each table once to generate its card, and future **Batch Regenerate All** runs will automatically rebuild previously played tables when you change global style/opacity/initials.
@@ -70,15 +72,16 @@ When finished, you should have:
 ```
 Installing in `%APPDATA%` keeps the plugin safely installed whenever you upgrade to a newer VPX 10.9 build.
 
-*Upgrading from an earlier beta?* Copy the new `HighScoreCards` folder over your existing `%APPDATA%\VPinballX\10.9\plugins\HighScoreCards\` folder — your VPX settings, `state_cache.json`, and any custom maps you added are preserved.
+*Upgrading from an earlier beta?* Copy the new `HighScoreCards` folder over your existing `%APPDATA%\VPinballX\10.9\plugins\HighScoreCards\` folder — your VPX settings, `state_cache.json`, and any custom maps you added are preserved. If you upgraded VPX to **`10.9.0-7546+`**, also update your `base-highscores` theme folder from `themes\base-highscores\` in the zip (and re-apply your card position slider in the Frontend menu if you customized it) so your Backglass, ScoreView, and Topper screens render in the Frontend.
 
 ### Step 3 — Set Up Your Frontend Theme
 
 VPX needs a media slot in your Frontend theme to know where to draw the high score card. Choose **Option A** (easiest) or **Option B** (if you already use your own custom theme).
 
-#### Option A — Use the Included `base-highscores` Theme (Recommended)
+#### Option A — Use the Included `base-highscores` Theme (Recommended, VPX `10.9.0-7546+`)
 
 1. Copy the **`base-highscores`** folder from `themes\` in the zip into your VPX custom themes folder (for example `C:\Virtual Pinball X\VPX themes\base-highscores\`).
+   - Requires **VPX `10.9.0-7546+`** (includes the theme-driven `Backglass`, `ScoreView`, and `Topper` ancillary output elements introduced in that build).
    - Make sure `ThemeFolders` under `[Frontend]` in your `VPinballX.ini` points to your custom themes folder (for example `ThemeFolders = C:\Virtual Pinball X\VPX themes`).
    - *Do not copy it into VPX's built-in `assets\frontend\` folder — the plugin will not edit built-in themes, and VPX updates can overwrite that folder.*
 2. Launch the VPX 10.9 Frontend, open **Frontend Settings**, and select **`base-highscores`** as your theme.
@@ -197,7 +200,7 @@ Requires Visual Studio 2022 Build Tools (MSVC x64) and CMake 3.24+:
 # Configure, build Release x64, and run unit tests
 .\scripts\build.ps1 -Config Release
 
-# Build, verify KERNEL32.dll-only imports, and create dist\HighScoreCards-v0.9.0-beta.3-win64.zip
+# Build, verify KERNEL32.dll-only imports, and create dist\HighScoreCards-v0.9.0-beta.4-win64.zip
 .\scripts\package_release.ps1
 ```
 
